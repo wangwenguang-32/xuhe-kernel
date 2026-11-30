@@ -1,762 +1,441 @@
-#include "ext2.h"
-#include "block_device.h"
-#include "heap.h"
-#include "printf.h"
-#include "string.h"
+#include <ext2.h>
+#include <block_device.h>
+#include <heap.h>
+#include <vfs.h>
+#include <printf.h>
 #include <stddef.h>
 
-// ========================
-// 全局变量
-// ========================
+#define MAX_EXT2_MOUNTS 4U
+#define TYPE_MASK 0xf000U
+struct ext2_instance {
+	device_id_t device;
+	ext2_fs_t fs;
+	ext2_superblock_t super;
+};
+static struct ext2_instance *instances[MAX_EXT2_MOUNTS], *legacy;
+static uint32_t instance_count;
+static const vfs_operations_t ext2_operations;
+typedef char super_size_check[(sizeof(ext2_superblock_t) == 1024) ? 1 : -1];
+typedef char
+	super_magic_check[(offsetof(ext2_superblock_t, magic) == 56) ? 1 : -1];
+typedef char inode_size_check[(sizeof(ext2_inode_t) == 128) ? 1 : -1];
+typedef char group_size_check[(sizeof(ext2_group_desc_t) == 32) ? 1 : -1];
 
-static ext2_fs_t g_ext2_fs = {0};
-static uint32_t g_ext2_start_lba = 0;
-static int g_ext2_initialized = 0;
-
-// ========================
-// 辅助函数
-// ========================
-
-/**
- * 计算块组号
+static void copy_bytes(void *destination, const void *source, uint32_t count)
+{
+	for (uint32_t i = 0; i < count; i++)
+		((uint8_t *)destination)[i] = ((const uint8_t *)source)[i];
+}
+static int read_block(struct ext2_instance *fs, uint32_t number, void *buffer)
+{
+	if (number >= fs->super.blocks_count)
+		return -1;
+	uint32_t sectors = fs->fs.block_size >> 9;
+	return blk_read_id(fs->device, (uint64_t)number * sectors, buffer,
+			   sectors);
+}
+static int read_inode(struct ext2_instance *fs, uint32_t number,
+		      ext2_inode_t *inode)
+{
+	if (!number || number > fs->super.inodes_count || !inode)
+		return -1;
+	uint32_t group = (number - 1) / fs->fs.inodes_per_group;
+	if (group >= fs->fs.groups_count)
+		return -1;
+	uint32_t offset =
+		((number - 1) % fs->fs.inodes_per_group) * fs->fs.inode_size;
+	uint64_t block = (uint64_t)fs->fs.group_descs[group].inode_table +
+			 offset / fs->fs.block_size;
+	uint32_t within = (uint32_t)(offset % fs->fs.block_size);
+	if (block >= fs->super.blocks_count ||
+	    within + sizeof(*inode) > fs->fs.block_size)
+		return -1;
+	uint8_t *buffer = (void *)kmalloc(fs->fs.block_size);
+	if (!buffer)
+		return -1;
+	int result = read_block(fs, block, buffer);
+	if (!result)
+		copy_bytes(inode, buffer + within, sizeof(*inode));
+	kfree(buffer);
+	return result;
+}
+/* Resolve direct, single, double and triple indirect pointers. Zero is a hole.
  */
-static uint32_t ext2_get_group_num(uint32_t inode_num) {
-    return (inode_num - 1) / g_ext2_fs.inodes_per_group;
+static int data_block(struct ext2_instance *fs, const ext2_inode_t *inode,
+		      uint32_t logical, uint32_t *result)
+{
+	uint32_t fanout = fs->fs.block_size / 4, level, pointer, span = fanout;
+	if (logical < 12) {
+		*result = inode->block[logical];
+		return *result < fs->super.blocks_count ? 0 : -1;
+	}
+	logical -= 12;
+	for (level = 1; level <= 3; level++) {
+		if (logical < span)
+			break;
+		logical -= span;
+		if (level < 3)
+			span *= fanout;
+	}
+	if (level > 3)
+		return -1;
+	pointer = inode->block[11 + level];
+	uint32_t *buffer = (void *)kmalloc(fs->fs.block_size);
+	if (!buffer)
+		return -1;
+	while (level && pointer) {
+		if (read_block(fs, pointer, buffer)) {
+			kfree(buffer);
+			return -1;
+		}
+		span /= fanout;
+		uint32_t index = logical / span;
+		logical %= span;
+		pointer = buffer[index];
+		level--;
+	}
+	kfree(buffer);
+	*result = pointer;
+	return pointer < fs->super.blocks_count ? 0 : -1;
 }
-
-/**
- * 计算inode在块组内的索引
+static int read_contents(struct ext2_instance *fs, const ext2_inode_t *inode,
+			 uint64_t offset, void *buffer, uint32_t size)
+{
+	uint32_t copied = 0;
+	if (offset >= inode->size)
+		return 0;
+	if (size > inode->size - offset)
+		size = inode->size - offset;
+	if (size > 0x7fffffffU)
+		return -1;
+	uint8_t *scratch = (void *)kmalloc(fs->fs.block_size);
+	if (!scratch)
+		return -1;
+	while (copied < size) {
+		uint32_t block, within = (uint32_t)offset % fs->fs.block_size;
+		uint32_t take = fs->fs.block_size - within;
+		if (take > size - copied)
+			take = size - copied;
+		if (data_block(fs, inode, (uint32_t)offset / fs->fs.block_size,
+			       &block) ||
+		    (block && read_block(fs, block, scratch))) {
+			kfree(scratch);
+			return -1;
+		}
+		for (uint32_t i = 0; i < take; i++)
+			((uint8_t *)buffer)[copied + i] =
+				block ? scratch[within + i] : 0;
+		offset += take;
+		copied += take;
+	}
+	kfree(scratch);
+	return copied;
+}
+/* Scan block-local variable-length directory entries; never copy past rec_len.
  */
-static uint32_t ext2_get_inode_index(uint32_t inode_num) {
-    return (inode_num - 1) % g_ext2_fs.inodes_per_group;
+static int directory_scan(struct ext2_instance *fs, uint32_t number,
+			  const char *name, ext2_dir_entry_t *entries,
+			  uint32_t capacity)
+{
+	ext2_inode_t inode;
+	if (read_inode(fs, number, &inode) ||
+	    (inode.mode & TYPE_MASK) != EXT2_S_IFDIR)
+		return -1;
+	uint8_t *buffer = (void *)kmalloc(fs->fs.block_size);
+	if (!buffer)
+		return -1;
+	uint32_t output = 0;
+	for (uint32_t offset = 0; offset < inode.size;) {
+		uint32_t take = inode.size - offset;
+		if (take > fs->fs.block_size)
+			take = fs->fs.block_size;
+		if (read_contents(fs, &inode, offset, buffer, take) !=
+		    (int)take)
+			goto invalid;
+		for (uint32_t position = 0; position < take;) {
+			if (take - position < 8)
+				goto invalid;
+			uint8_t *entry = buffer + position;
+			uint32_t ino = *(uint32_t *)entry;
+			uint16_t length = *(uint16_t *)(entry + 4);
+			uint16_t namesize = (fs->super.feature_incompat & 2)
+						    ? entry[6]
+						    : *(uint16_t *)(entry + 6);
+			if (length < 8 || (length & 3) ||
+			    length > take - position || namesize > 255 ||
+			    namesize > length - 8 ||
+			    ino > fs->super.inodes_count)
+				goto invalid;
+			if (ino) {
+				int match = 1;
+				if (name) {
+					uint32_t i = 0;
+					while (i < namesize && name[i] &&
+					       name[i] == entry[8 + i])
+						i++;
+					match = i == namesize && !name[i];
+				}
+				if (match && output < capacity) {
+					ext2_dir_entry_t *out =
+						&entries[output++];
+					*out = (ext2_dir_entry_t){0};
+					out->inode = ino;
+					out->rec_len = length;
+					out->name_len = namesize;
+					out->file_type =
+						(fs->super.feature_incompat & 2)
+							? entry[7]
+							: 0;
+					copy_bytes(out->name, entry + 8,
+						   namesize);
+					if (name || output == capacity) {
+						kfree(buffer);
+						return output;
+					}
+				}
+			}
+			position += length;
+		}
+		offset += take;
+	}
+	kfree(buffer);
+	return output;
+invalid:
+	kfree(buffer);
+	return -1;
 }
-
-/**
- * 计算块号对应的块组
- */
-static uint32_t ext2_get_block_group(uint32_t block_num) {
-    return block_num / g_ext2_fs.blocks_per_group;
+static struct ext2_instance *load_instance(device_id_t device)
+{
+	block_device_t *disk = blk_device_lookup(device);
+	if (!disk || disk->sector_size != 512)
+		return 0;
+	struct ext2_instance *fs = (void *)kzalloc(sizeof(*fs));
+	if (!fs)
+		return 0;
+	fs->device = device;
+	if (blk_read_id(device, 2, (uint8_t *)&fs->super, 2))
+		goto invalid;
+	ext2_superblock_t *sb = &fs->super;
+	if (sb->magic != 0xef53 || sb->revision_level > 1 ||
+	    sb->block_size > 2 || !sb->blocks_per_group ||
+	    !sb->inodes_per_group || !sb->inodes_count ||
+	    sb->blocks_count <= sb->first_data_block ||
+	    (sb->feature_incompat & ~2U) || (sb->feature_ro_compat & ~3U) ||
+	    (sb->feature_compat & 4U) || !(sb->state & 1U))
+		goto invalid;
+	fs->fs.block_size = 1024U << sb->block_size;
+	fs->fs.inode_size = sb->revision_level ? sb->inode_size : 128;
+	if (sb->first_data_block != (fs->fs.block_size == 1024 ? 1U : 0U) ||
+	    fs->fs.inode_size < 128 || fs->fs.inode_size > fs->fs.block_size ||
+	    (fs->fs.inode_size & (fs->fs.inode_size - 1)) ||
+	    sb->blocks_per_group > fs->fs.block_size * 8 ||
+	    sb->inodes_per_group > fs->fs.block_size * 8 ||
+	    (uint64_t)sb->blocks_count * (fs->fs.block_size >> 9) >
+		    disk->sectors)
+		goto invalid;
+	fs->fs.blocks_per_group = sb->blocks_per_group;
+	fs->fs.inodes_per_group = sb->inodes_per_group;
+	fs->fs.groups_count = (sb->blocks_count - sb->first_data_block - 1) /
+				      sb->blocks_per_group +
+			      1;
+	if (fs->fs.groups_count > 65536 ||
+	    (uint64_t)fs->fs.groups_count * sb->inodes_per_group <
+		    sb->inodes_count)
+		goto invalid;
+	fs->fs.superblock = sb;
+	uint32_t bytes = fs->fs.groups_count * sizeof(ext2_group_desc_t);
+	fs->fs.group_descs = (void *)kmalloc(bytes);
+	if (!fs->fs.group_descs)
+		goto invalid;
+	uint8_t *scratch = (void *)kmalloc(fs->fs.block_size);
+	if (!scratch)
+		goto invalid;
+	for (uint32_t offset = 0; offset < bytes;) {
+		uint32_t take = bytes - offset;
+		if (take > fs->fs.block_size)
+			take = fs->fs.block_size;
+		if (read_block(fs,
+			       sb->first_data_block + 1 +
+				       offset / fs->fs.block_size,
+			       scratch)) {
+			kfree(scratch);
+			goto invalid;
+		}
+		copy_bytes((uint8_t *)fs->fs.group_descs + offset, scratch,
+			   take);
+		offset += take;
+	}
+	kfree(scratch);
+	for (uint32_t i = 0; i < fs->fs.groups_count; i++) {
+		uint32_t table = fs->fs.group_descs[i].inode_table;
+		uint64_t table_blocks =
+			((uint64_t)sb->inodes_per_group * fs->fs.inode_size +
+			 fs->fs.block_size - 1) >>
+			(10 + sb->block_size);
+		if (!table || table >= sb->blocks_count ||
+		    table_blocks > sb->blocks_count - table)
+			goto invalid;
+	}
+	ext2_inode_t root;
+	if (read_inode(fs, 2, &root) || (root.mode & TYPE_MASK) != EXT2_S_IFDIR)
+		goto invalid;
+	return fs;
+invalid:
+	kfree(fs->fs.group_descs);
+	kfree(fs);
+	return 0;
 }
-
-/**
- * 从磁盘读取块
- */
-static int ext2_read_block(uint32_t block_num, uint8_t *buffer) {
-    uint32_t lba = g_ext2_start_lba + (block_num * g_ext2_fs.block_size) / 512;
-    uint32_t sectors = g_ext2_fs.block_size / 512;
-    return blk_read(lba, buffer, sectors);
+struct open_inode {
+	struct ext2_instance *fs;
+	ext2_inode_t inode;
+};
+static int open_path(void *context, const char *path, uint32_t flags,
+		     vfs_file_t *file)
+{
+	struct ext2_instance *fs = context;
+	uint32_t number = 2;
+	if (flags & (VFS_WRITE | VFS_CREATE | VFS_TRUNCATE))
+		return VFS_ERR_ACCESS;
+	while (*path) {
+		while (*path == '/')
+			path++;
+		if (!*path)
+			break;
+		char name[256];
+		uint32_t length = 0;
+		while (*path && *path != '/') {
+			if (length == 255)
+				return VFS_ERR_INVALID;
+			name[length++] = *path++;
+		}
+		name[length] = 0;
+		ext2_dir_entry_t entry;
+		if (directory_scan(fs, number, name, &entry, 1) != 1)
+			return VFS_ERR_NOT_FOUND;
+		number = entry.inode;
+	}
+	struct open_inode *opened = (void *)kmalloc(sizeof(*opened));
+	if (!opened)
+		return VFS_ERR_NO_SPACE;
+	opened->fs = fs;
+	if (read_inode(fs, number, &opened->inode) ||
+	    (opened->inode.mode & TYPE_MASK) != EXT2_S_IFREG ||
+	    opened->inode.dir_acl) {
+		kfree(opened);
+		return VFS_ERR_UNSUPPORTED;
+	}
+	file->private_data = opened;
+	file->seekable = 1;
+	return 0;
 }
-
-/**
- * 向磁盘写入块
- */
-static int ext2_write_block(uint32_t block_num, uint8_t *buffer) {
-    uint32_t lba = g_ext2_start_lba + (block_num * g_ext2_fs.block_size) / 512;
-    uint32_t sectors = g_ext2_fs.block_size / 512;
-    return blk_write(lba, buffer, sectors);
+static int32_t read_open(vfs_file_t *file, void *buffer, uint32_t size)
+{
+	struct open_inode *opened = file->private_data;
+	int result = read_contents(opened->fs, &opened->inode, file->position,
+				   buffer, size);
+	if (result > 0)
+		file->position += result;
+	return result;
 }
-
-/**
- * 分配新块
- */
-static int ext2_allocate_block(void) {
-    uint8_t *bitmap = (uint8_t *)kmalloc(g_ext2_fs.block_size);
-    if (!bitmap) return -1;
-
-    // 遍历块组查找空闲块
-    for (uint32_t g = 0; g < g_ext2_fs.groups_count; g++) {
-        if (g_ext2_fs.group_descs[g].free_blocks_count == 0) continue;
-
-        // 读取块位图
-        if (ext2_read_block(g_ext2_fs.group_descs[g].block_bitmap, bitmap) < 0) {
-            kfree(bitmap);
-            return -1;
-        }
-
-        // 查找第一个空闲块
-        for (uint32_t i = 0; i < g_ext2_fs.blocks_per_group; i++) {
-            uint32_t byte_idx = i / 8;
-            uint32_t bit_idx = i % 8;
-
-            if (!(bitmap[byte_idx] & (1 << bit_idx))) {
-                // 标记为已用
-                bitmap[byte_idx] |= (1 << bit_idx);
-                ext2_write_block(g_ext2_fs.group_descs[g].block_bitmap, bitmap);
-
-                // 更新计数
-                g_ext2_fs.group_descs[g].free_blocks_count--;
-                g_ext2_fs.superblock->free_blocks_count--;
-
-                kfree(bitmap);
-                return g * g_ext2_fs.blocks_per_group + i;
-            }
-        }
-    }
-
-    kfree(bitmap);
-    return -1;
+static void close_open(vfs_file_t *file)
+{
+	kfree(file->private_data);
 }
-
-/**
- * 分配新inode
- */
-static int ext2_allocate_inode(void) {
-    uint8_t *bitmap = (uint8_t *)kmalloc(g_ext2_fs.block_size);
-    if (!bitmap) return -1;
-
-    // 遍历块组查找空闲inode
-    for (uint32_t g = 0; g < g_ext2_fs.groups_count; g++) {
-        if (g_ext2_fs.group_descs[g].free_inodes_count == 0) continue;
-
-        // 读取inode位图
-        if (ext2_read_block(g_ext2_fs.group_descs[g].inode_bitmap, bitmap) < 0) {
-            kfree(bitmap);
-            return -1;
-        }
-
-        // 查找第一个空闲inode
-        for (uint32_t i = 0; i < g_ext2_fs.inodes_per_group; i++) {
-            uint32_t byte_idx = i / 8;
-            uint32_t bit_idx = i % 8;
-
-            if (!(bitmap[byte_idx] & (1 << bit_idx))) {
-                // 标记为已用
-                bitmap[byte_idx] |= (1 << bit_idx);
-                ext2_write_block(g_ext2_fs.group_descs[g].inode_bitmap, bitmap);
-
-                // 更新计数
-                g_ext2_fs.group_descs[g].free_inodes_count--;
-                g_ext2_fs.superblock->free_inodes_count--;
-
-                kfree(bitmap);
-                return g * g_ext2_fs.inodes_per_group + i + 1;
-            }
-        }
-    }
-
-    kfree(bitmap);
-    return -1;
+static const vfs_operations_t ext2_operations = {open_path, read_open, 0, 0,
+						 0,	    close_open};
+int ext2_mount(const char *path, device_id_t device)
+{
+	if (instance_count == MAX_EXT2_MOUNTS)
+		return -1;
+	struct ext2_instance *fs = load_instance(device);
+	if (!fs)
+		return -1;
+	int error = vfs_mount(path, &ext2_operations, fs);
+	if (error) {
+		kfree(fs->fs.group_descs);
+		kfree(fs);
+		return error;
+	}
+	instances[instance_count++] = fs;
+	return 0;
 }
-
-// ========================
-// 核心API实现
-// ========================
-
-int ext2_init(uint32_t start_lba) {
-    if (g_ext2_initialized) return 0;
-
-    g_ext2_start_lba = start_lba;
-
-    // 分配超级块
-    g_ext2_fs.superblock = (ext2_superblock_t *)kmalloc(sizeof(ext2_superblock_t));
-    if (!g_ext2_fs.superblock) return -1;
-
-    // 读取超级块（位于块1，偏移1024字节）
-    uint8_t *block_buffer = (uint8_t *)kmalloc(4096);
-    if (!block_buffer) {
-        kfree(g_ext2_fs.superblock);
-        return -1;
-    }
-
-    if (ext2_read_block(1, block_buffer) < 0) {
-        kfree(block_buffer);
-        kfree(g_ext2_fs.superblock);
-        return -1;
-    }
-
-    memcpy(g_ext2_fs.superblock, block_buffer, sizeof(ext2_superblock_t));
-    kfree(block_buffer);
-
-    // 验证魔数
-    if (g_ext2_fs.superblock->magic != 0xEF53) {
-        kfree(g_ext2_fs.superblock);
-        return -1;
-    }
-
-    // 计算文件系统参数
-    g_ext2_fs.block_size = 1024 << g_ext2_fs.superblock->block_size;
-    g_ext2_fs.inode_size = g_ext2_fs.superblock->inode_size;
-    g_ext2_fs.blocks_per_group = g_ext2_fs.superblock->blocks_per_group;
-    g_ext2_fs.inodes_per_group = g_ext2_fs.superblock->inodes_per_group;
-    g_ext2_fs.groups_count = (g_ext2_fs.superblock->blocks_count + g_ext2_fs.blocks_per_group - 1) / g_ext2_fs.blocks_per_group;
-
-    // 读取块组描述符表
-    uint32_t desc_table_blocks = (g_ext2_fs.groups_count * sizeof(ext2_group_desc_t) + g_ext2_fs.block_size - 1) / g_ext2_fs.block_size;
-    uint32_t desc_table_size = g_ext2_fs.groups_count * sizeof(ext2_group_desc_t);
-
-    g_ext2_fs.group_descs = (ext2_group_desc_t *)kmalloc(desc_table_size);
-    if (!g_ext2_fs.group_descs) {
-        kfree(g_ext2_fs.superblock);
-        return -1;
-    }
-
-    block_buffer = (uint8_t *)kmalloc(g_ext2_fs.block_size * desc_table_blocks);
-    if (!block_buffer) {
-        kfree(g_ext2_fs.group_descs);
-        kfree(g_ext2_fs.superblock);
-        return -1;
-    }
-
-    // 块组描述符表从块2开始
-    for (uint32_t i = 0; i < desc_table_blocks; i++) {
-        if (ext2_read_block(2 + i, block_buffer + i * g_ext2_fs.block_size) < 0) {
-            kfree(block_buffer);
-            kfree(g_ext2_fs.group_descs);
-            kfree(g_ext2_fs.superblock);
-            return -1;
-        }
-    }
-
-    memcpy(g_ext2_fs.group_descs, block_buffer, desc_table_size);
-    kfree(block_buffer);
-
-    g_ext2_initialized = 1;
-    return 0;
+int ext2_init(device_id_t device)
+{
+	if (legacy)
+		return legacy->device == device ? 0 : -1;
+	legacy = load_instance(device);
+	return legacy ? 0 : -1;
 }
-
-int ext2_read_inode(uint32_t inode_num, ext2_inode_t *inode) {
-    if (!g_ext2_initialized || !inode) return -1;
-
-    uint32_t group = ext2_get_group_num(inode_num);
-    uint32_t index = ext2_get_inode_index(inode_num);
-
-    if (group >= g_ext2_fs.groups_count) return -1;
-
-    // 计算inode所在的块
-    uint32_t inode_table_block = g_ext2_fs.group_descs[group].inode_table;
-    uint32_t block_offset = (index * g_ext2_fs.inode_size) / g_ext2_fs.block_size;
-    uint32_t byte_offset = (index * g_ext2_fs.inode_size) % g_ext2_fs.block_size;
-
-    uint8_t *buffer = (uint8_t *)kmalloc(g_ext2_fs.block_size);
-    if (!buffer) return -1;
-
-    if (ext2_read_block(inode_table_block + block_offset, buffer) < 0) {
-        kfree(buffer);
-        return -1;
-    }
-
-    memcpy(inode, buffer + byte_offset, sizeof(ext2_inode_t));
-    kfree(buffer);
-
-    return 0;
+int ext2_read_inode(uint32_t number, ext2_inode_t *inode)
+{
+	return legacy ? read_inode(legacy, number, inode) : -1;
 }
-
-int ext2_write_inode(uint32_t inode_num, ext2_inode_t *inode) {
-    if (!g_ext2_initialized || !inode) return -1;
-
-    uint32_t group = ext2_get_group_num(inode_num);
-    uint32_t index = ext2_get_inode_index(inode_num);
-
-    if (group >= g_ext2_fs.groups_count) return -1;
-
-    uint32_t inode_table_block = g_ext2_fs.group_descs[group].inode_table;
-    uint32_t block_offset = (index * g_ext2_fs.inode_size) / g_ext2_fs.block_size;
-    uint32_t byte_offset = (index * g_ext2_fs.inode_size) % g_ext2_fs.block_size;
-
-    uint8_t *buffer = (uint8_t *)kmalloc(g_ext2_fs.block_size);
-    if (!buffer) return -1;
-
-    if (ext2_read_block(inode_table_block + block_offset, buffer) < 0) {
-        kfree(buffer);
-        return -1;
-    }
-
-    memcpy(buffer + byte_offset, inode, sizeof(ext2_inode_t));
-
-    if (ext2_write_block(inode_table_block + block_offset, buffer) < 0) {
-        kfree(buffer);
-        return -1;
-    }
-
-    kfree(buffer);
-    return 0;
+int ext2_read_file(uint32_t number, uint32_t offset, uint8_t *buffer,
+		   uint32_t size)
+{
+	ext2_inode_t inode;
+	if (!legacy || (!buffer && size) ||
+	    read_inode(legacy, number, &inode) ||
+	    (inode.mode & TYPE_MASK) == EXT2_S_IFLNK ||
+	    ((inode.mode & TYPE_MASK) == EXT2_S_IFREG && inode.dir_acl))
+		return -1;
+	return read_contents(legacy, &inode, offset, buffer, size);
 }
-
-/**
- * 获取inode的第block_index个块号
- */
-static uint32_t ext2_get_block_num(ext2_inode_t *inode, uint32_t block_index) {
-    uint8_t *indirect_buffer = (uint8_t *)kmalloc(g_ext2_fs.block_size);
-    if (!indirect_buffer) return 0;
-
-    uint32_t block_num = 0;
-    uint32_t blocks_per_indirect = g_ext2_fs.block_size / sizeof(uint32_t);
-
-    if (block_index < EXT2_DIRECT_BLOCKS) {
-        // 直接块
-        block_num = inode->block[block_index];
-    } else if (block_index < EXT2_DIRECT_BLOCKS + blocks_per_indirect) {
-        // 一级间接块
-        uint32_t indirect_block = inode->block[EXT2_INDIRECT_BLOCK];
-        if (indirect_block == 0) {
-            kfree(indirect_buffer);
-            return 0;
-        }
-
-        if (ext2_read_block(indirect_block, indirect_buffer) < 0) {
-            kfree(indirect_buffer);
-            return 0;
-        }
-
-        uint32_t index = block_index - EXT2_DIRECT_BLOCKS;
-        uint32_t *block_ptrs = (uint32_t *)indirect_buffer;
-        block_num = block_ptrs[index];
-    } else if (block_index < EXT2_DIRECT_BLOCKS + blocks_per_indirect + blocks_per_indirect * blocks_per_indirect) {
-        // 二级间接块
-        uint32_t double_indirect_block = inode->block[EXT2_DOUBLE_INDIRECT_BLOCK];
-        if (double_indirect_block == 0) {
-            kfree(indirect_buffer);
-            return 0;
-        }
-
-        uint32_t index = block_index - EXT2_DIRECT_BLOCKS - blocks_per_indirect;
-        uint32_t first_level_index = index / blocks_per_indirect;
-        uint32_t second_level_index = index % blocks_per_indirect;
-
-        if (ext2_read_block(double_indirect_block, indirect_buffer) < 0) {
-            kfree(indirect_buffer);
-            return 0;
-        }
-
-        uint32_t *block_ptrs = (uint32_t *)indirect_buffer;
-        uint32_t indirect_block = block_ptrs[first_level_index];
-
-        if (indirect_block == 0) {
-            kfree(indirect_buffer);
-            return 0;
-        }
-
-        if (ext2_read_block(indirect_block, indirect_buffer) < 0) {
-            kfree(indirect_buffer);
-            return 0;
-        }
-
-        block_ptrs = (uint32_t *)indirect_buffer;
-        block_num = block_ptrs[second_level_index];
-    }
-
-    kfree(indirect_buffer);
-    return block_num;
+int ext2_find_entry(uint32_t number, const char *name, ext2_dir_entry_t *entry)
+{
+	return legacy && name && entry &&
+			       directory_scan(legacy, number, name, entry, 1) ==
+				       1
+		       ? 0
+		       : -1;
 }
-
-int ext2_read_file(uint32_t inode_num, uint32_t offset, uint8_t *buffer, uint32_t size) {
-    if (!g_ext2_initialized || !buffer) return -1;
-
-    ext2_inode_t inode;
-    if (ext2_read_inode(inode_num, &inode) < 0) return -1;
-
-    if (offset >= inode.size) return 0;
-
-    uint32_t read_size = (offset + size > inode.size) ? (inode.size - offset) : size;
-    uint32_t bytes_read = 0;
-
-    uint8_t *block_buffer = (uint8_t *)kmalloc(g_ext2_fs.block_size);
-    if (!block_buffer) return -1;
-
-    uint32_t current_offset = offset;
-    uint32_t block_index = current_offset / g_ext2_fs.block_size;
-    uint32_t block_offset = current_offset % g_ext2_fs.block_size;
-
-    while (bytes_read < read_size) {
-        uint32_t block_num = ext2_get_block_num(&inode, block_index);
-
-        if (block_num == 0) break;
-
-        if (ext2_read_block(block_num, block_buffer) < 0) {
-            kfree(block_buffer);
-            return -1;
-        }
-
-        uint32_t copy_size = g_ext2_fs.block_size - block_offset;
-        if (copy_size > read_size - bytes_read) {
-            copy_size = read_size - bytes_read;
-        }
-
-        memcpy(buffer + bytes_read, block_buffer + block_offset, copy_size);
-        bytes_read += copy_size;
-        block_offset = 0;
-        block_index++;
-    }
-
-    kfree(block_buffer);
-    return bytes_read;
+int ext2_list_dir(uint32_t number, ext2_dir_entry_t *entries, uint32_t capacity)
+{
+	return legacy && entries && capacity
+		       ? directory_scan(legacy, number, 0, entries, capacity)
+		       : -1;
 }
-
-/**
- * 设置inode的第block_index个块号
- */
-static int ext2_set_block_num(ext2_inode_t *inode, uint32_t block_index, uint32_t block_num) {
-    uint8_t *indirect_buffer = (uint8_t *)kmalloc(g_ext2_fs.block_size);
-    if (!indirect_buffer) return -1;
-
-    uint32_t blocks_per_indirect = g_ext2_fs.block_size / sizeof(uint32_t);
-    int result = 0;
-
-    if (block_index < EXT2_DIRECT_BLOCKS) {
-        // 直接块
-        inode->block[block_index] = block_num;
-    } else if (block_index < EXT2_DIRECT_BLOCKS + blocks_per_indirect) {
-        // 一级间接块
-        uint32_t indirect_block = inode->block[EXT2_INDIRECT_BLOCK];
-        if (indirect_block == 0) {
-            indirect_block = ext2_allocate_block();
-            if (indirect_block < 0) {
-                kfree(indirect_buffer);
-                return -1;
-            }
-            inode->block[EXT2_INDIRECT_BLOCK] = indirect_block;
-            memset(indirect_buffer, 0, g_ext2_fs.block_size);
-        } else {
-            if (ext2_read_block(indirect_block, indirect_buffer) < 0) {
-                kfree(indirect_buffer);
-                return -1;
-            }
-        }
-
-        uint32_t index = block_index - EXT2_DIRECT_BLOCKS;
-        uint32_t *block_ptrs = (uint32_t *)indirect_buffer;
-        block_ptrs[index] = block_num;
-
-        if (ext2_write_block(indirect_block, indirect_buffer) < 0) {
-            result = -1;
-        }
-    } else if (block_index < EXT2_DIRECT_BLOCKS + blocks_per_indirect + blocks_per_indirect * blocks_per_indirect) {
-        // 二级间接块
-        uint32_t double_indirect_block = inode->block[EXT2_DOUBLE_INDIRECT_BLOCK];
-        if (double_indirect_block == 0) {
-            double_indirect_block = ext2_allocate_block();
-            if (double_indirect_block < 0) {
-                kfree(indirect_buffer);
-                return -1;
-            }
-            inode->block[EXT2_DOUBLE_INDIRECT_BLOCK] = double_indirect_block;
-            memset(indirect_buffer, 0, g_ext2_fs.block_size);
-            ext2_write_block(double_indirect_block, indirect_buffer);
-        }
-
-        uint32_t index = block_index - EXT2_DIRECT_BLOCKS - blocks_per_indirect;
-        uint32_t first_level_index = index / blocks_per_indirect;
-        uint32_t second_level_index = index % blocks_per_indirect;
-
-        if (ext2_read_block(double_indirect_block, indirect_buffer) < 0) {
-            kfree(indirect_buffer);
-            return -1;
-        }
-
-        uint32_t *block_ptrs = (uint32_t *)indirect_buffer;
-        uint32_t indirect_block = block_ptrs[first_level_index];
-
-        if (indirect_block == 0) {
-            indirect_block = ext2_allocate_block();
-            if (indirect_block < 0) {
-                kfree(indirect_buffer);
-                return -1;
-            }
-            block_ptrs[first_level_index] = indirect_block;
-            ext2_write_block(double_indirect_block, indirect_buffer);
-            memset(indirect_buffer, 0, g_ext2_fs.block_size);
-        } else {
-            if (ext2_read_block(indirect_block, indirect_buffer) < 0) {
-                kfree(indirect_buffer);
-                return -1;
-            }
-        }
-
-        block_ptrs = (uint32_t *)indirect_buffer;
-        block_ptrs[second_level_index] = block_num;
-
-        if (ext2_write_block(indirect_block, indirect_buffer) < 0) {
-            result = -1;
-        }
-    }
-
-    kfree(indirect_buffer);
-    return result;
+int ext2_write_inode(uint32_t n, ext2_inode_t *i)
+{
+	(void)n;
+	(void)i;
+	return VFS_ERR_UNSUPPORTED;
 }
-
-int ext2_write_file(uint32_t inode_num, uint32_t offset, uint8_t *buffer, uint32_t size) {
-    if (!g_ext2_initialized || !buffer) return -1;
-
-    ext2_inode_t inode;
-    if (ext2_read_inode(inode_num, &inode) < 0) return -1;
-
-    uint32_t bytes_written = 0;
-    uint8_t *block_buffer = (uint8_t *)kmalloc(g_ext2_fs.block_size);
-    if (!block_buffer) return -1;
-
-    uint32_t current_offset = offset;
-    uint32_t block_index = current_offset / g_ext2_fs.block_size;
-    uint32_t block_offset = current_offset % g_ext2_fs.block_size;
-
-    while (bytes_written < size) {
-        uint32_t block_num = ext2_get_block_num(&inode, block_index);
-
-        if (block_num == 0) {
-            block_num = ext2_allocate_block();
-            if (block_num < 0) {
-                kfree(block_buffer);
-                return -1;
-            }
-            if (ext2_set_block_num(&inode, block_index, block_num) < 0) {
-                kfree(block_buffer);
-                return -1;
-            }
-        }
-
-        // 如果不是块的开始，需要先读取现有数据
-        if (block_offset > 0 || (size - bytes_written < g_ext2_fs.block_size - block_offset)) {
-            if (ext2_read_block(block_num, block_buffer) < 0) {
-                kfree(block_buffer);
-                return -1;
-            }
-        } else {
-            memset(block_buffer, 0, g_ext2_fs.block_size);
-        }
-
-        uint32_t copy_size = g_ext2_fs.block_size - block_offset;
-        if (copy_size > size - bytes_written) {
-            copy_size = size - bytes_written;
-        }
-
-        memcpy(block_buffer + block_offset, buffer + bytes_written, copy_size);
-
-        if (ext2_write_block(block_num, block_buffer) < 0) {
-            kfree(block_buffer);
-            return -1;
-        }
-
-        bytes_written += copy_size;
-        block_offset = 0;
-        block_index++;
-    }
-
-    // 更新inode大小和块数
-    if (offset + bytes_written > inode.size) {
-        inode.size = offset + bytes_written;
-    }
-    inode.blocks = (inode.size + 511) / 512;  // 以512字节块计算
-    inode.mtime = 0;  // 应该设置为当前时间
-    ext2_write_inode(inode_num, &inode);
-
-    kfree(block_buffer);
-    return bytes_written;
+int ext2_write_file(uint32_t n, uint32_t o, uint8_t *b, uint32_t s)
+{
+	(void)n;
+	(void)o;
+	(void)b;
+	(void)s;
+	return VFS_ERR_UNSUPPORTED;
 }
-
-int ext2_list_dir(uint32_t inode_num, ext2_dir_entry_t *entries, uint32_t max_entries) {
-    if (!g_ext2_initialized || !entries) return -1;
-
-    ext2_inode_t inode;
-    if (ext2_read_inode(inode_num, &inode) < 0) return -1;
-
-    if (!(inode.mode & EXT2_S_IFDIR)) return -1;
-
-    uint8_t *buffer = (uint8_t *)kmalloc(inode.size);
-    if (!buffer) return -1;
-
-    if (ext2_read_file(inode_num, 0, buffer, inode.size) < 0) {
-        kfree(buffer);
-        return -1;
-    }
-
-    uint32_t entry_count = 0;
-    uint32_t offset = 0;
-
-    while (offset < inode.size && entry_count < max_entries) {
-        ext2_dir_entry_t *dir_entry = (ext2_dir_entry_t *)(buffer + offset);
-
-        if (dir_entry->inode != 0) {
-            entries[entry_count].inode = dir_entry->inode;
-            entries[entry_count].rec_len = dir_entry->rec_len;
-            entries[entry_count].name_len = dir_entry->name_len;
-            entries[entry_count].file_type = dir_entry->file_type;
-            memcpy(entries[entry_count].name, dir_entry->name, dir_entry->name_len);
-            entries[entry_count].name[dir_entry->name_len] = '\0';
-            entry_count++;
-        }
-
-        offset += dir_entry->rec_len;
-    }
-
-    kfree(buffer);
-    return entry_count;
+int ext2_create_file(uint32_t n, const char *s, uint16_t m)
+{
+	(void)n;
+	(void)s;
+	(void)m;
+	return VFS_ERR_UNSUPPORTED;
 }
-
-int ext2_find_entry(uint32_t parent_inode, const char *name, ext2_dir_entry_t *entry) {
-    if (!g_ext2_initialized || !name || !entry) return -1;
-
-    ext2_inode_t inode;
-    if (ext2_read_inode(parent_inode, &inode) < 0) return -1;
-
-    if (!(inode.mode & EXT2_S_IFDIR)) return -1;
-
-    uint8_t *buffer = (uint8_t *)kmalloc(inode.size);
-    if (!buffer) return -1;
-
-    if (ext2_read_file(parent_inode, 0, buffer, inode.size) < 0) {
-        kfree(buffer);
-        return -1;
-    }
-
-    uint32_t offset = 0;
-    uint32_t name_len = 0;
-    while (name[name_len]) name_len++;
-
-    while (offset < inode.size) {
-        ext2_dir_entry_t *dir_entry = (ext2_dir_entry_t *)(buffer + offset);
-
-        if (dir_entry->inode != 0 && dir_entry->name_len == name_len) {
-            if (memcmp(dir_entry->name, name, name_len) == 0) {
-                memcpy(entry, dir_entry, sizeof(ext2_dir_entry_t));
-                kfree(buffer);
-                return 0;
-            }
-        }
-
-        offset += dir_entry->rec_len;
-    }
-
-    kfree(buffer);
-    return -1;
+int ext2_create_dir(uint32_t n, const char *s)
+{
+	(void)n;
+	(void)s;
+	return VFS_ERR_UNSUPPORTED;
 }
-
-int ext2_create_file(uint32_t parent_inode, const char *name, uint16_t mode) {
-    if (!g_ext2_initialized || !name) return -1;
-
-    // 分配新inode
-    int new_inode_num = ext2_allocate_inode();
-    if (new_inode_num < 0) return -1;
-
-    // 初始化inode
-    ext2_inode_t new_inode = {0};
-    new_inode.mode = mode | EXT2_S_IFREG;
-    new_inode.uid = 0;
-    new_inode.size = 0;
-    new_inode.atime = 0;
-    new_inode.ctime = 0;
-    new_inode.mtime = 0;
-    new_inode.dtime = 0;
-    new_inode.gid = 0;
-    new_inode.links_count = 1;
-    new_inode.blocks = 0;
-
-    if (ext2_write_inode(new_inode_num, &new_inode) < 0) return -1;
-
-    // 添加目录项
-    ext2_inode_t parent;
-    if (ext2_read_inode(parent_inode, &parent) < 0) return -1;
-
-    uint32_t name_len = 0;
-    while (name[name_len]) name_len++;
-
-    uint32_t entry_size = sizeof(ext2_dir_entry_t) + name_len;
-    entry_size = (entry_size + 3) & ~3;  // 对齐到4字节
-
-    uint8_t *entry_buffer = (uint8_t *)kmalloc(entry_size);
-    if (!entry_buffer) return -1;
-
-    ext2_dir_entry_t *new_entry = (ext2_dir_entry_t *)entry_buffer;
-    new_entry->inode = new_inode_num;
-    new_entry->rec_len = entry_size;
-    new_entry->name_len = name_len;
-    new_entry->file_type = 1;  // 普通文件
-    memcpy(new_entry->name, name, name_len);
-
-    ext2_write_file(parent_inode, parent.size, entry_buffer, entry_size);
-    kfree(entry_buffer);
-
-    return new_inode_num;
+int ext2_delete(uint32_t n, const char *s)
+{
+	(void)n;
+	(void)s;
+	return VFS_ERR_UNSUPPORTED;
 }
-
-int ext2_create_dir(uint32_t parent_inode, const char *name) {
-    if (!g_ext2_initialized || !name) return -1;
-
-    // 分配新inode
-    int new_inode_num = ext2_allocate_inode();
-    if (new_inode_num < 0) return -1;
-
-    // 分配块
-    int block_num = ext2_allocate_block();
-    if (block_num < 0) return -1;
-
-    // 初始化inode
-    ext2_inode_t new_inode = {0};
-    new_inode.mode = 0755 | EXT2_S_IFDIR;
-    new_inode.uid = 0;
-    new_inode.size = 0;
-    new_inode.atime = 0;
-    new_inode.ctime = 0;
-    new_inode.mtime = 0;
-    new_inode.dtime = 0;
-    new_inode.gid = 0;
-    new_inode.links_count = 2;
-    new_inode.blocks = 2;
-    new_inode.block[0] = block_num;
-
-    if (ext2_write_inode(new_inode_num, &new_inode) < 0) return -1;
-
-    // 添加到父目录
-    ext2_inode_t parent;
-    if (ext2_read_inode(parent_inode, &parent) < 0) return -1;
-
-    uint32_t name_len = 0;
-    while (name[name_len]) name_len++;
-
-    uint32_t entry_size = sizeof(ext2_dir_entry_t) + name_len;
-    entry_size = (entry_size + 3) & ~3;
-
-    uint8_t *entry_buffer = (uint8_t *)kmalloc(entry_size);
-    if (!entry_buffer) return -1;
-
-    ext2_dir_entry_t *new_entry = (ext2_dir_entry_t *)entry_buffer;
-    new_entry->inode = new_inode_num;
-    new_entry->rec_len = entry_size;
-    new_entry->name_len = name_len;
-    new_entry->file_type = 2;  // 目录
-    memcpy(new_entry->name, name, name_len);
-
-    ext2_write_file(parent_inode, parent.size, entry_buffer, entry_size);
-    kfree(entry_buffer);
-
-    return new_inode_num;
+ext2_fs_t *ext2_get_fs(void)
+{
+	return legacy ? &legacy->fs : 0;
 }
-
-int ext2_delete(uint32_t parent_inode, const char *name) {
-    if (!g_ext2_initialized || !name) return -1;
-
-    ext2_dir_entry_t entry;
-    if (ext2_find_entry(parent_inode, name, &entry) < 0) return -1;
-
-    // 简化版：仅标记inode为删除
-    ext2_inode_t inode;
-    if (ext2_read_inode(entry.inode, &inode) < 0) return -1;
-
-    inode.dtime = 0;  // 应该设置为当前时间
-    inode.links_count--;
-
-    if (ext2_write_inode(entry.inode, &inode) < 0) return -1;
-
-    return 0;
-}
-
-ext2_fs_t* ext2_get_fs(void) {
-    if (!g_ext2_initialized) return NULL;
-    return &g_ext2_fs;
-}
-
-void ext2_print_info(void) {
-    if (!g_ext2_initialized) {
-        //printf("EXT2 filesystem not initialized\n");
-        return;
-    }
-
-    //printf("=== EXT2 Filesystem Info ===\n");
-    //printf("Block size: %u bytes\n", g_ext2_fs.block_size);
-    //printf("Inode size: %u bytes\n", g_ext2_fs.inode_size);
-    //printf("Total blocks: %u\n", g_ext2_fs.superblock->blocks_count);
-    //printf("Free blocks: %u\n", g_ext2_fs.superblock->free_blocks_count);
-    //printf("Total inodes: %u\n", g_ext2_fs.superblock->inodes_count);
-    //printf("Free inodes: %u\n", g_ext2_fs.superblock->free_inodes_count);
-    //printf("Block groups: %u\n", g_ext2_fs.groups_count);
-    //printf("Blocks per group: %u\n", g_ext2_fs.blocks_per_group);
-    //printf("Inodes per group: %u\n", g_ext2_fs.inodes_per_group);
+void ext2_print_info(void)
+{
+	if (legacy)
+		printf("[ext2] block=%u inode=%u groups=%u (read-only)\n",
+		       legacy->fs.block_size, legacy->fs.inode_size,
+		       legacy->fs.groups_count);
 }

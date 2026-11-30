@@ -1,1 +1,1 @@
-obj-y += tty/
+obj-y += core/ tty/

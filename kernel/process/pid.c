@@ -2,10 +2,11 @@
 #include <sections.h>
 
 #define PID_BITMAP_WORD_BITS 32
-#define PID_RANGE            (PID_MAX - PID_MIN + 1)
-#define PID_BITMAP_WORDS     ((PID_RANGE + PID_BITMAP_WORD_BITS - 1) / PID_BITMAP_WORD_BITS)
+#define PID_RANGE (PID_MAX - PID_MIN + 1)
+#define PID_BITMAP_WORDS                                                       \
+	((PID_RANGE + PID_BITMAP_WORD_BITS - 1) / PID_BITMAP_WORD_BITS)
 
-static uint32_t pid_bitmap[PID_BITMAP_WORDS] DATA={0};
+static uint32_t pid_bitmap[PID_BITMAP_WORDS] DATA = {0};
 static int32_t pid_cursor = PID_MIN;
 
 static inline void pid_set_bit(int32_t pid)
@@ -31,16 +32,19 @@ static inline int pid_test_bit(int32_t pid)
 
 void pid_allocator_init(void)
 {
-    uint32_t i;
-    for (i = 0; i < PID_BITMAP_WORDS; i++) pid_bitmap[i] = 0;
+	uint32_t i;
+	for (i = 0; i < PID_BITMAP_WORDS; i++)
+		pid_bitmap[i] = 0;
 	pid_cursor = PID_MIN;
 }
 
 int32_t pid_alloc(void)
 {
-    int32_t scanned = 0;
+	int32_t scanned = 0;
 	for (scanned; scanned < PID_RANGE; ++scanned) {
-		int32_t candidate = PID_MIN + ((pid_cursor - PID_MIN + scanned) % PID_RANGE);
+		int32_t candidate =
+			PID_MIN +
+			((pid_cursor - PID_MIN + scanned) % PID_RANGE);
 		if (!pid_test_bit(candidate)) {
 			pid_set_bit(candidate);
 			pid_cursor = candidate + 1;
@@ -73,4 +77,3 @@ int pid_is_in_use(int32_t pid)
 	}
 	return pid_test_bit(pid);
 }
-

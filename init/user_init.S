@@ -1,3 +1,4 @@
+#include <syscall.h>
 # Position-independent user program copied into a read-only user page.
 .section .rodata.user_init,"a",@progbits
 .code32
@@ -5,19 +6,29 @@
 user_init_start:
     call 1f
 1:  popl %esi
-    addl $(message-1b), %esi
-2:  movzbl (%esi), %ebx
-    testl %ebx, %ebx
-    jz 3f
-    movl $3, %eax
+    leal (terminal_path-1b)(%esi), %ebx
+    movl $2, %ecx                  # VFS_WRITE
+    movl $SYS_OPEN, %eax                  # SYS_OPEN
     int $0x80
-    incl %esi
-    jmp 2b
-3:  movl $4, %eax
+    testl %eax, %eax
+    js 3f
+    movl %eax, %edi                # saved descriptor
+    movl %edi, %ebx
+    leal (message-1b)(%esi), %ecx
+    movl $(message_end-message), %edx
+    movl $SYS_WRITE, %eax                  # SYS_WRITE
+    int $0x80
+    movl %edi, %ebx
+    movl $SYS_CLOSE, %eax                  # SYS_CLOSE
+    int $0x80
+3:  movl $SYS_MYOS_WAIT, %eax
     int $0x80
     jmp 3b
+terminal_path:
+    .asciz "/dev/tty0"
 message:
-    .asciz "[user init] PID 1 entered ring 3.\n"
+    .ascii "[user init] VFS open/write/close from ring 3.\n"
+message_end:
 user_init_end:
 
 .section .text

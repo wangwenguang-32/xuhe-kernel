@@ -23,16 +23,15 @@ char keyboard_read_char(void);
 uint8_t keyboard_get_state(void);
 
 /* Keyboard state flags */
-#define KEYBOARD_STATE_SHIFT    0x01
-#define KEYBOARD_STATE_CTRL     0x02
-#define KEYBOARD_STATE_ALT      0x04
-#define KEYBOARD_STATE_CAPS     0x08
-#define KEYBOARD_STATE_NUM      0x10
-#define KEYBOARD_STATE_SCROLL   0x20
+#define KEYBOARD_STATE_SHIFT 0x01
+#define KEYBOARD_STATE_CTRL 0x02
+#define KEYBOARD_STATE_ALT 0x04
+#define KEYBOARD_STATE_CAPS 0x08
+#define KEYBOARD_STATE_NUM 0x10
+#define KEYBOARD_STATE_SCROLL 0x20
 
 #ifdef __cplusplus
 }
 #endif
 
 #endif /* KEYBOARD_H */
-

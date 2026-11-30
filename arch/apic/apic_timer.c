@@ -1,103 +1,163 @@
-#include<apic.h>
-#include<stdint.h>
-#include<rtc.h>
-#include<process.h>
-#include<scheduler.h>
+#include <apic.h>
+#include <mm_lock.h>
+#include <rtc.h>
+#include <process.h>
+#include <scheduler.h>
 
-static uint32_t lapic_timer_divisor_encode(uint32_t divisor) {
-    switch (divisor) {
-    case 1:   return 0b1011;
-    case 2:   return 0b0000;
-    case 4:   return 0b0001;
-    case 8:   return 0b0010;
-    case 16:  return 0b0011;
-    case 32:  return 0b1000;
-    case 64:  return 0b1001;
-    case 128: return 0b1010;
-    default:  return 0b0011; /* fall back to divide by 16 */
-    }
+/* Keep the timer vector consistent with the timer entry installed in IDT. */
+#define LAPIC_TIMER_DEFAULT_VECTOR 0x20U
+#define LAPIC_TIMER_DEFAULT_INITIAL_COUNT 0x10000U
+#define LAPIC_TIMER_DEFAULT_DIVISOR 128U
+
+#define CALIBRATION_POLL_LIMIT 10000000U
+
+static int lapic_timer_divisor_encode(uint32_t divisor, uint32_t *encoded)
+{
+	switch (divisor) {
+	case 1:
+		*encoded = 0x0b;
+		break;
+	case 2:
+		*encoded = 0x00;
+		break;
+	case 4:
+		*encoded = 0x01;
+		break;
+	case 8:
+		*encoded = 0x02;
+		break;
+	case 16:
+		*encoded = 0x03;
+		break;
+	case 32:
+		*encoded = 0x08;
+		break;
+	case 64:
+		*encoded = 0x09;
+		break;
+	case 128:
+		*encoded = 0x0a;
+		break;
+	default:
+		return -1;
+	}
+	return 0;
 }
 
-void lapic_timer_init_periodic(uint8_t vector, uint32_t initial_count, uint32_t divisor) {
-    const uint32_t LVT_TIMER_PERIODIC = 1u << 17;
-    lapic_write(LAPIC_TIMER_DIV_CFG, lapic_timer_divisor_encode(divisor));
-    lapic_write(LAPIC_LVT_TIMER, (vector & 0xFFu) | LVT_TIMER_PERIODIC);
-    lapic_write(LAPIC_TIMER_INIT_CNT, initial_count);
+int lapic_timer_init_default(void)
+{
+	return lapic_timer_init_periodic(LAPIC_TIMER_DEFAULT_VECTOR,
+					 LAPIC_TIMER_DEFAULT_INITIAL_COUNT,
+					 LAPIC_TIMER_DEFAULT_DIVISOR);
 }
 
-void lapic_timer_stop(void) {
-    const uint32_t LVT_MASKED = 1u << 16;
-    uint32_t lvt = lapic_read(LAPIC_LVT_TIMER);
-    lapic_write(LAPIC_LVT_TIMER, lvt | LVT_MASKED);
-    lapic_write(LAPIC_TIMER_INIT_CNT, 0);
+int lapic_timer_init_periodic(uint8_t vector, uint32_t initial_count,
+			      uint32_t divisor)
+{
+	uint32_t flags, encoded;
+
+	if (!apic_is_ready() || !initial_count || vector < 0x20 ||
+	    vector == 0x80 || vector == (lapic_read(LAPIC_SVR) & 0xffU) ||
+	    lapic_timer_divisor_encode(divisor, &encoded))
+		return -1;
+	flags = mm_irq_save();
+	/* Stop the previous counter before replacing its vector and divisor. */
+	lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED | vector);
+	lapic_write(LAPIC_TIMER_INIT_CNT, 0);
+	lapic_write(LAPIC_TIMER_DIV_CFG, encoded);
+	lapic_write(LAPIC_LVT_TIMER, vector | LAPIC_TIMER_PERIODIC);
+	lapic_write(LAPIC_TIMER_INIT_CNT, initial_count);
+	mm_irq_restore(flags);
+	return 0;
 }
 
-uint32_t lapic_timer_current_count(void) {
-    return lapic_read(LAPIC_TIMER_CUR_CNT);
+void lapic_timer_stop(void)
+{
+	uint32_t flags;
+
+	if (!apic_is_ready())
+		return;
+	flags = mm_irq_save();
+	lapic_write(LAPIC_LVT_TIMER,
+		    lapic_read(LAPIC_LVT_TIMER) | LAPIC_LVT_MASKED);
+	lapic_write(LAPIC_TIMER_INIT_CNT, 0);
+	mm_irq_restore(flags);
 }
 
-uint32_t lapic_timer_calibrate_frequency(uint32_t divisor) {
-    const uint32_t LVT_TIMER_ONESHOT = 0; /* One-shot mode (bit 17 = 0) */
-    const uint32_t LVT_MASKED = 1u << 16;
-    const uint32_t INITIAL_COUNT = 0xFFFFFFFFu; /* Maximum count value */
-    
-    /* Stop timer if running */
-    uint32_t lvt = lapic_read(LAPIC_LVT_TIMER);
-    lapic_write(LAPIC_LVT_TIMER, lvt | LVT_MASKED);
-    
-    /* Configure timer divisor */
-    lapic_write(LAPIC_TIMER_DIV_CFG, lapic_timer_divisor_encode(divisor));
-    
-    /* Configure timer in one-shot mode (masked) */
-    lapic_write(LAPIC_LVT_TIMER, LVT_TIMER_ONESHOT | LVT_MASKED);
-    
-    /* Wait for RTC update to complete and get stable start time */
-    uint32_t start_time = rtc_read_time_seconds();
-    uint32_t next_time = rtc_read_time_seconds();
-    
-    /* Wait until RTC second changes to ensure we start at a clean second boundary */
-    while (next_time == start_time) {
-        start_time = next_time;
-        next_time = rtc_read_time_seconds();
-    }
-    start_time = next_time;
-    
-    /* Start timer with maximum count */
-    lapic_write(LAPIC_TIMER_INIT_CNT, INITIAL_COUNT);
-    
-    /* Unmask timer to start counting */
-    lvt = lapic_read(LAPIC_LVT_TIMER);
-    lapic_write(LAPIC_LVT_TIMER, lvt & ~LVT_MASKED);
-    
-    /* Wait for 1 second using RTC */
-    uint32_t end_time = start_time;
-    while (end_time == start_time) {
-        end_time = rtc_read_time_seconds();
-    }
-    
-    /* Stop timer */
-    lvt = lapic_read(LAPIC_LVT_TIMER);
-    lapic_write(LAPIC_LVT_TIMER, lvt | LVT_MASKED);
-    
-    /* Read final count */
-    uint32_t final_count = lapic_read(LAPIC_TIMER_CUR_CNT);
-    
-    /* Calculate frequency: ticks per second */
-    /* We waited exactly 1 second, so frequency = (INITIAL_COUNT - final_count) */
-    uint32_t ticks_elapsed = INITIAL_COUNT - final_count;
-    
-    /* Clear timer */
-    lapic_write(LAPIC_TIMER_INIT_CNT, 0);
-    
-    return ticks_elapsed;
+uint32_t lapic_timer_current_count(void)
+{
+	return apic_is_ready() ? lapic_read(LAPIC_TIMER_CUR_CNT) : 0;
 }
 
+/* Only compare raw seconds: equality works for binary and BCD RTC modes. */
+static int rtc_sample_second(uint8_t *second)
+{
+	if (rtc_read_register(RTC_REG_STATUS_A) & RTC_STATUS_A_UIP)
+		return -1;
+	*second = rtc_read_register(RTC_REG_SECOND);
+	if (rtc_read_register(RTC_REG_STATUS_A) & RTC_STATUS_A_UIP)
+		return -1;
+	return 0;
+}
 
-/* 定时器中断处理函数 */
+static int rtc_wait_second_change(uint8_t previous, uint8_t *second)
+{
+	uint32_t polls;
+
+	for (polls = 0; polls < CALIBRATION_POLL_LIMIT; polls++) {
+		if (!rtc_sample_second(second) && *second != previous)
+			return 0;
+		__asm__ volatile("pause" ::: "memory");
+	}
+	return -1;
+}
+
+uint32_t lapic_timer_calibrate_frequency(uint32_t divisor)
+{
+	uint32_t flags, encoded, old_lvt, old_divisor, count = 0, polls;
+	uint8_t second;
+
+	if (!apic_is_ready() || lapic_timer_divisor_encode(divisor, &encoded))
+		return 0;
+	flags = mm_irq_save();
+	/* Do not disrupt an active scheduler timer. */
+	if (lapic_read(LAPIC_TIMER_INIT_CNT)) {
+		mm_irq_restore(flags);
+		return 0;
+	}
+	old_lvt = lapic_read(LAPIC_LVT_TIMER);
+	old_divisor = lapic_read(LAPIC_TIMER_DIV_CFG);
+	lapic_write(LAPIC_LVT_TIMER, (old_lvt & 0xffU) | LAPIC_LVT_MASKED);
+	lapic_write(LAPIC_TIMER_DIV_CFG, encoded);
+	for (polls = 0; polls < CALIBRATION_POLL_LIMIT; polls++)
+		if (!rtc_sample_second(&second))
+			break;
+	if (polls == CALIBRATION_POLL_LIMIT ||
+	    rtc_wait_second_change(second, &second))
+		goto out;
+	/* A masked LAPIC timer still counts; never deliver a calibration IRQ. */
+	lapic_write(LAPIC_TIMER_INIT_CNT, UINT32_MAX);
+	if (rtc_wait_second_change(second, &second))
+		goto out;
+	count = lapic_read(LAPIC_TIMER_CUR_CNT);
+	/* Zero means expiry, so the one-second measurement cannot be trusted. */
+	count = count ? UINT32_MAX - count : 0;
+out:
+	lapic_write(LAPIC_TIMER_INIT_CNT, 0);
+	lapic_write(LAPIC_TIMER_DIV_CFG, old_divisor);
+	lapic_write(LAPIC_LVT_TIMER, old_lvt);
+	mm_irq_restore(flags);
+	return count;
+}
+
 void timer_interrupt_handler(void)
 {
-    lapic_eoi();
-    if (!current || current->state != TASK_RUNNING) return;
-    if (current->time_slice) current->time_slice--;
-    if (!current->time_slice) schedule();
+	/* Acknowledge before schedule() can switch away from this stack. */
+	lapic_eoi();
+	if (!current || current->state != TASK_RUNNING)
+		return;
+	if (current->time_slice)
+		current->time_slice--;
+	if (!current->time_slice)
+		schedule();
 }

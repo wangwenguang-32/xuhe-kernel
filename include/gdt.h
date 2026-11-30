@@ -1,61 +1,61 @@
 #ifndef GDT_H
 #define GDT_H
-#define SD_TYPE(x)                (x<<8)
-#define SD_CODE_DATA(x)      (x<<12)
-#define SD_DPL(x)          (x<<13)
-#define SD_PRESENT(x)     (x<<15)
-#define SD_AVL(x)             (x<<20)
-#define SD_64BITS(x)        (x<<21)
-#define SD_32BITS(x)        (x<<22)
-#define SD_4K_GRAN(x)     (x<<23)
+#define SD_TYPE(x) (x << 8)
+#define SD_CODE_DATA(x) (x << 12)
+#define SD_DPL(x) (x << 13)
+#define SD_PRESENT(x) (x << 15)
+#define SD_AVL(x) (x << 20)
+#define SD_64BITS(x) (x << 21)
+#define SD_32BITS(x) (x << 22)
+#define SD_4K_GRAN(x) (x << 23)
 
+#define SEG_LIM_L(x) (x & 0x0ffff)
+#define SEG_LIM_H(x) (x & 0xf0000)
+#define SEG_BASE_L(x) ((x & 0x0000ffff) << 16)
+#define SEG_BASE_M(x) ((x & 0x00ff0000) >> 16)
+#define SEG_BASE_H(x) (x & 0xff000000)
 
-#define SEG_LIM_L(x)        (x & 0x0ffff)
-#define SEG_LIM_H(x)        (x&0xf0000)
-#define SEG_BASE_L(x)       ((x&0x0000ffff)<<16)
-#define SEG_BASE_M(x)       ((x&0x00ff0000)>>16)
-#define SEG_BASE_H(x)       (x&0xff000000)
-
-#define SEG_DATA_RD             0x00
-#define SEG_DATA_RDA           0x01
-#define SEG_DATA_RDWR        0x02
-#define SEG_DATA_RDWRA      0x03
-#define SEG_DATA_RDEXPD     0x04
-#define SEG_DATA_RDEXPDA   0x05
+#define SEG_DATA_RD 0x00
+#define SEG_DATA_RDA 0x01
+#define SEG_DATA_RDWR 0x02
+#define SEG_DATA_RDWRA 0x03
+#define SEG_DATA_RDEXPD 0x04
+#define SEG_DATA_RDEXPDA 0x05
 #define SEG_DATA_RDWREXPD 0x06
 #define SEG_DATA_RDWREXPDA 0x07
-#define SEG_CODE_EX             0x08
-#define SEG_CODE_EXA           0x09
-#define SEG_CODE_EXRD          0x0A
-#define SEG_CODE_EXRDA      0x0B
-#define SEG_CODE_EXC            0x0C
-#define SEG_CODE_EXCA         0x0D
-#define SEG_CODE_EXRDC       0x0E
-#define SEG_CODE_EXRDCA     0x0F
-#define SEG_TSS_AVAIL        0x09 
+#define SEG_CODE_EX 0x08
+#define SEG_CODE_EXA 0x09
+#define SEG_CODE_EXRD 0x0A
+#define SEG_CODE_EXRDA 0x0B
+#define SEG_CODE_EXC 0x0C
+#define SEG_CODE_EXCA 0x0D
+#define SEG_CODE_EXRDC 0x0E
+#define SEG_CODE_EXRDCA 0x0F
+#define SEG_TSS_AVAIL 0x09
 
+#define SEG_R0_CODE                                                            \
+	SD_TYPE(SEG_CODE_EXRD) | SD_CODE_DATA(1) | SD_DPL(0) | SD_PRESENT(1) | \
+		SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(1)
 
-#define SEG_R0_CODE           SD_TYPE(SEG_CODE_EXRD) | SD_CODE_DATA(1) | SD_DPL(0) | \
-                                             SD_PRESENT(1) | SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(1)
- 
-#define SEG_R0_DATA            SD_TYPE(SEG_DATA_RDWR) | SD_CODE_DATA(1) | SD_DPL(0) | \
-                                             SD_PRESENT(1) | SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(1)
+#define SEG_R0_DATA                                                            \
+	SD_TYPE(SEG_DATA_RDWR) | SD_CODE_DATA(1) | SD_DPL(0) | SD_PRESENT(1) | \
+		SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(1)
 
-#define SEG_R3_CODE           SD_TYPE(SEG_CODE_EXRD) | SD_CODE_DATA(1) | SD_DPL(3) | \
-                                             SD_PRESENT(1) | SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(1)
+#define SEG_R3_CODE                                                            \
+	SD_TYPE(SEG_CODE_EXRD) | SD_CODE_DATA(1) | SD_DPL(3) | SD_PRESENT(1) | \
+		SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(1)
 
-#define SEG_R3_DATA            SD_TYPE(SEG_DATA_RDWR) | SD_CODE_DATA(1) | SD_DPL(3) | \
-                                             SD_PRESENT(1) | SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(1)
+#define SEG_R3_DATA                                                            \
+	SD_TYPE(SEG_DATA_RDWR) | SD_CODE_DATA(1) | SD_DPL(3) | SD_PRESENT(1) | \
+		SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(1)
 
-#define SEG_R0_TSS_AVAIL    SD_TYPE(SEG_TSS_AVAIL) | SD_CODE_DATA(0) | SD_DPL(0) | \
-                                             SD_PRESENT(1) | SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(0)
+#define SEG_R0_TSS_AVAIL                                                       \
+	SD_TYPE(SEG_TSS_AVAIL) | SD_CODE_DATA(0) | SD_DPL(0) | SD_PRESENT(1) | \
+		SD_AVL(0) | SD_64BITS(0) | SD_32BITS(1) | SD_4K_GRAN(0)
 
-
-#define SEG_KERNEL_CODE    0x08
-#define SEG_KERNEL_DATA    0x10
-#define SEG_USER_CODE      0x1B
-#define SEG_USER_DATA      0x23
-
+#define SEG_KERNEL_CODE 0x08
+#define SEG_KERNEL_DATA 0x10
+#define SEG_USER_CODE 0x1B
+#define SEG_USER_DATA 0x23
 
 #endif
-

@@ -4,8 +4,8 @@
 #define VAREA_RAM 1U
 #define VAREA_IO 2U
 struct virtual_area {
-    uint32_t start, size, offset, kind;
-    struct virtual_area *next;
+	uint32_t start, size, offset, kind;
+	struct virtual_area *next;
 };
 /* Caller holds mm_irq_save protection while accessing records. */
 struct virtual_area *virtual_area_reserve(uint32_t size, uint32_t kind);
