@@ -49,6 +49,15 @@ void main(uint32_t magic, uint32_t boot_info_physical)
 	       stats.free_pages * 4);
 	printf("[memory] Buddy metadata=%u KiB largest free block=%u KiB\n",
 	       stats.metadata_pages * 4, stats.largest_free_pages * 4);
+	for (uint32_t zone = 0; zone < PHYSICAL_ZONE_COUNT; zone++) {
+		physical_zone_stats_t zone_stats;
+
+		physical_memory_get_zone_stats(zone, &zone_stats);
+		printf("[memory] %s allocated=%u KiB free=%u KiB\n",
+		       zone == PHYSICAL_ZONE_NORMAL ? "NORMAL" : "HIGHMEM",
+		       zone_stats.allocated_pages * 4,
+		       zone_stats.free_pages * 4);
+	}
 	printf("[memory] Direct map: 0x%x..0x%x\n", (uint32_t)DIRECT_MAP_START,
 	       (uint32_t)DIRECT_MAP_END);
 	printf("[memory] Slab heap ready (pages allocated on demand).\n");

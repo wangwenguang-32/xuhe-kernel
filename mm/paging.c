@@ -36,7 +36,7 @@ int map_virtual_to_physical(page_directory_t *pdt, uint32_t virtual_addr,
 	}
 
 	if (!((pdt->entries[va.page_dir_index]) & PAGE_PRESENT)) {
-		uint32_t page_table_phys = alloc_page();
+		uint32_t page_table_phys = alloc_page(GFP_KERNEL);
 		if (!page_table_phys)
 			return -1;
 		MEM_ZERO(va(page_table_phys), PAGE_SIZE);

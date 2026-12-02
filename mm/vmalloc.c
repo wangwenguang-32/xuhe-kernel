@@ -30,7 +30,7 @@ void *vmalloc(uint32_t size)
 		return 0;
 	}
 	for (offset = 0; offset < size; offset += 4096) {
-		physical = alloc_page();
+		physical = alloc_page(GFP_KERNEL);
 		if (!physical)
 			break;
 		if (map_virtual_to_physical(_pdt, area->start + offset,

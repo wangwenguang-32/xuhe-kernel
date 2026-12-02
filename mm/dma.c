@@ -46,7 +46,7 @@ void *dma_alloc_coherent(uint32_t size, uint32_t mask, dma_addr_t *handle)
 		return 0;
 	}
 	pages = (size + 4095U) >> 12;
-	physical = alloc_pages_range(pages, 1, (uint64_t)mask + 1);
+	physical = alloc_pages_range(pages, 1, (uint64_t)mask + 1, GFP_KERNEL);
 	if (!physical) {
 		mm_irq_restore(flags);
 		return 0;

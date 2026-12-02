@@ -4,6 +4,7 @@
 #include <io_mapping.h>
 #include <paging.h>
 #include <mm_lock.h>
+#include <highmem.h>
 
 static memory_state_t state;
 static int initialization_error;
@@ -37,6 +38,10 @@ int init_memory(void)
 		result = MEMORY_ERR_PAGING;
 	else if (_init_iomap())
 		result = MEMORY_ERR_VIRTUAL;
+	else if (highmem_init())
+		result = MEMORY_ERR_VIRTUAL;
+	else if (physical_memory_enable_highmem())
+		result = MEMORY_ERR_PHYSICAL;
 	else if (_init_kmalloc())
 		result = MEMORY_ERR_HEAP;
 	else {

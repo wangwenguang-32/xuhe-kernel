@@ -181,11 +181,12 @@ int blk_cache_init(void)
 	uint32_t pool_pages =
 		(sizeof(blk_cache_node_t) * BLK_CACHE_SIZE + PAGE_SIZE - 1) /
 		PAGE_SIZE;
-	uint32_t pool_pa = alloc_pages(pool_pages);
+	uint32_t pool_pa = alloc_pages(pool_pages, GFP_KERNEL);
 	uint32_t data_pa;
 	if (!pool_pa)
 		return -1;
-	data_pa = alloc_pages(BLK_SECTOR_SIZE * BLK_CACHE_SIZE / PAGE_SIZE);
+	data_pa = alloc_pages(BLK_SECTOR_SIZE * BLK_CACHE_SIZE / PAGE_SIZE,
+			      GFP_KERNEL);
 	if (!data_pa) {
 		free_pages(pool_pa, pool_pages);
 		return -1;

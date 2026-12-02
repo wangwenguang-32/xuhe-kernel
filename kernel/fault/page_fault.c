@@ -29,7 +29,7 @@ void handle_user_write_prot_fault(unsigned long fault_addr)
 	parse_virtual_address(fault_addr, &va);
 	page_entry_t directory_entry = pdt->entries[va.page_dir_index];
 	if ((directory_entry & PAGE_WRITE) == 0) {
-		uint32_t new_page_table_phys = (uint32_t)alloc_page();
+		uint32_t new_page_table_phys = (uint32_t)alloc_page(GFP_KERNEL);
 		uint32_t old_page_table_phys =
 			(uint32_t)(directory_entry & 0xFFFFF000u);
 		if (get_count(old_page_table_phys) == 1) {
@@ -52,7 +52,7 @@ void handle_user_write_prot_fault(unsigned long fault_addr)
 	page_table_t *pt = (page_table_t *)(directory_entry & 0xFFFFF000u);
 	page_entry_t page_entry = va(pt)->entries[va.page_table_index];
 	if ((page_entry & PAGE_WRITE) == 0) {
-		uint32_t new_addr_phys = (uint32_t)alloc_page();
+		uint32_t new_addr_phys = (uint32_t)alloc_page(GFP_KERNEL);
 		uint32_t old_addr_phys = (uint32_t)(page_entry & 0xFFFFF000u);
 		if (get_count(old_addr_phys) == 1) {
 			va(pt)->entries[va.page_table_index] |= PAGE_WRITE;

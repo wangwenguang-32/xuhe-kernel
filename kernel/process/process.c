@@ -67,7 +67,7 @@ static task_t *allocate_task(int32_t pid, sched_policy_t policy,
 			     const char *name, task_entry_t entry,
 			     void *argument)
 {
-	uint32_t physical = alloc_page();
+	uint32_t physical = alloc_page(GFP_KERNEL);
 	task_t *task;
 	task_context_t *context;
 	if (!physical)

@@ -428,7 +428,7 @@ int vm_brk(mm_struct_t *mm, uint32_t new_brk)
 		uint32_t i;
 
 		for (i = 0; i < page_count; i++) {
-			uint32_t paddr = alloc_page();
+			uint32_t paddr = alloc_page(GFP_KERNEL);
 			if (paddr == 0) {
 				// 分配失败，回滚
 				vm_unmap_range(mm, old_brk,

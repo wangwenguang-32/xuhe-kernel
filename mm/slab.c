@@ -67,7 +67,7 @@ int kmem_cache_init(struct kmem_cache *cache, const char *name, uint32_t size,
 
 static struct slab *slab_create(struct kmem_cache *cache)
 {
-	uint32_t physical = alloc_page(), i;
+	uint32_t physical = alloc_page(GFP_KERNEL), i;
 	struct slab *slab;
 
 	if (!physical)

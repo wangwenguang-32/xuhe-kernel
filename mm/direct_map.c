@@ -44,7 +44,7 @@ int direct_map_build(page_directory_t *directory)
 		if (directory->entries[first + i])
 			return -1;
 	for (i = 0; i < DIRECT_TABLES; i++) {
-		uint32_t physical = alloc_page();
+		uint32_t physical = alloc_page(GFP_KERNEL);
 		uint32_t *table;
 		if (!physical)
 			break;

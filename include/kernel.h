@@ -19,9 +19,9 @@ extern uint32_t kernel_virt_end;
 
 #define KERNEL_VIRT_BASE 0xC0000000UL
 
-#define DIRECT_MAP_SIZE (816UL * 1024 * 1024) /* 816MB 直接映射区 */
-#define VMALLOC_SIZE (128UL * 1024 * 1024)    /* 128MB vmalloc区 */
-#define IOREMAP_SIZE (64UL * 1024 * 1024)     /* 64MB  ioremap/MMIO区 */
+#define DIRECT_MAP_SIZE (896UL * 1024 * 1024) /* 896 MiB direct mapping */
+#define VMALLOC_SIZE (64UL * 1024 * 1024)     /* 64 MiB vmalloc */
+#define IOREMAP_SIZE (48UL * 1024 * 1024)     /* 48 MiB ioremap/MMIO */
 #define FIXMAP_SIZE (16UL * 1024 * 1024)      /* 16MB  fixmap区 */
 
 /*直接映射区 */
@@ -39,6 +39,11 @@ extern uint32_t kernel_virt_end;
 /*fixmap区*/
 #define FIXMAP_START (IOREMAP_END + 1)
 #define FIXMAP_END (FIXMAP_START + FIXMAP_SIZE - 1)
+
+/* Fit the complete layout into the upper 1 GiB of the 32-bit address space. */
+#if (DIRECT_MAP_SIZE + VMALLOC_SIZE + IOREMAP_SIZE + FIXMAP_SIZE) != 0x40000000UL
+#error "Invalid kernel virtual address layout"
+#endif
 
 #define KERNEL_VIRT_END 0xFFFFFFFFUL
 

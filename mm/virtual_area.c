@@ -80,7 +80,7 @@ int virtual_area_init(void)
 	for (index = start; index < end; index++) {
 		if (_pdt->entries[index] & PAGE_PRESENT)
 			continue;
-		physical = alloc_page();
+		physical = alloc_page(GFP_KERNEL);
 		if (!physical) {
 			while (count) {
 				uint32_t slot = created[--count];

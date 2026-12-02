@@ -10,7 +10,7 @@
 
 static uint32_t copy_content(void)
 {
-	uint32_t physical = alloc_page();
+	uint32_t physical = alloc_page(GFP_KERNEL);
 	if (!physical)
 		return 0;
 	uint32_t *new_task = (uint32_t *)(physical + PAGE_OFFSET);
@@ -25,7 +25,7 @@ static uint32_t copy_content(void)
 
 static uint32_t copy_page_directory_table(void)
 {
-	page_directory_t *p_pgd = (page_directory_t *)alloc_page();
+	page_directory_t *p_pgd = (page_directory_t *)alloc_page(GFP_KERNEL);
 	if (!p_pgd)
 		return 0;
 	page_directory_t *v_pgd =

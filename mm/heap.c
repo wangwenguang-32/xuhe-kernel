@@ -52,7 +52,7 @@ uint32_t kmalloc(uint32_t size)
 		if (size <= class_sizes[i])
 			return (uint32_t)kmem_cache_alloc(&caches[i]);
 	pages = (size + sizeof(*object) + 4095U) >> 12;
-	physical = alloc_pages(pages);
+	physical = alloc_pages(pages, GFP_KERNEL);
 	if (!physical)
 		return 0;
 	object = direct_map_pointer(physical);
