@@ -147,11 +147,28 @@ static void ioapic_set_route(uint32_t irq, uint8_t vector, int level_triggered,
 	routed[irq] = 1;
 }
 
+static void pic_write(uint16_t port, uint8_t value)
+{
+	outb(port, value);
+	/* Give the cascaded legacy PICs time to consume each initialization word. */
+	outb(0x80, 0);
+}
+
 static void pic_disable(void)
 {
-	/* All external IRQs are delivered by IOAPIC; leave both PICs masked. */
-	outb(PIC1_DAT, 0xff);
-	outb(PIC2_DAT, 0xff);
+	pic_write(PIC1_DAT, 0xff);
+	pic_write(PIC2_DAT, 0xff);
+	/* Reset firmware PIC state and move legacy vectors out of exception space. */
+	pic_write(PIC1_CMD, 0x11);
+	pic_write(PIC2_CMD, 0x11);
+	pic_write(PIC1_DAT, 0x20);
+	pic_write(PIC2_DAT, 0x28);
+	pic_write(PIC1_DAT, 0x04);
+	pic_write(PIC2_DAT, 0x02);
+	pic_write(PIC1_DAT, 0x01);
+	pic_write(PIC2_DAT, 0x01);
+	pic_write(PIC1_DAT, 0xff);
+	pic_write(PIC2_DAT, 0xff);
 }
 
 static void lapic_initialize(uint8_t spurious_vector)
@@ -240,6 +257,10 @@ int apic_init(uint8_t spurious_vector, uint8_t ext_irq_vector_base)
 	boot_apic_id = lapic_read(LAPIC_ID) >> 24;
 	_set_idt_entry(spurious_vector, SEG_KERNEL_CODE,
 		       apic_spurious_interrupt, 0);
+	/* Quiesce legacy IRQ delivery before masking the firmware ExtINT LINT.
+	 * Doing this after LINT0 is masked can leave a stale CPU IRQ request.
+	 */
+	pic_disable();
 	lapic_initialize(spurious_vector);
 	for (irq = 0; irq < ioapic_inputs; irq++) {
 		uint8_t reg = IOAPIC_REG_REDTBL + irq * 2;
@@ -249,7 +270,6 @@ int apic_init(uint8_t spurious_vector, uint8_t ext_irq_vector_base)
 	}
 	for (irq = 0; irq < ISA_IRQ_COUNT; irq++)
 		ioapic_set_route(irq, ext_irq_vector_base + irq, 0, 0);
-	pic_disable();
 	spurious_irq_vector = spurious_vector;
 	legacy_vector_base = ext_irq_vector_base;
 	ready = 1;
