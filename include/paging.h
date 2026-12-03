@@ -1,5 +1,5 @@
-#ifndef MYOS_PAGING_H
-#define MYOS_PAGING_H
+#ifndef XUHE_PAGING_H
+#define XUHE_PAGING_H
 
 #include <stdint.h>
 #define PAGE_SIZE 4096		// 页大小：4096字节

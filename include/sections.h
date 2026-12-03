@@ -1,5 +1,5 @@
-#ifndef MYOS_SECTIONS_H
-#define MYOS_SECTIONS_H
+#ifndef XUHE_SECTIONS_H
+#define XUHE_SECTIONS_H
 
 #ifndef ASSEMBLY
 

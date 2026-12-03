@@ -1,5 +1,5 @@
-#ifndef MYOS_IO_MAPPING_H
-#define MYOS_IO_MAPPING_H
+#ifndef XUHE_IO_MAPPING_H
+#define XUHE_IO_MAPPING_H
 
 #include <stdint.h>
 

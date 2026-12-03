@@ -1,5 +1,5 @@
-#ifndef MYOS_SCHEDULER_H
-#define MYOS_SCHEDULER_H
+#ifndef XUHE_SCHEDULER_H
+#define XUHE_SCHEDULER_H
 #include <process.h>
 
 #define save_com_regs()                                                        \

@@ -1,5 +1,28 @@
 {
     "files.exclude": {
-        "**/*.o": true
+        "**/*.o": true,
+        "**/*.o.d": true,
+        "**/built-in.o": true
+    },
+    "workbench.editor.enablePreview": false,
+    "clangd.arguments": [
+        "--background-index",
+        "--header-insertion=never"
+    ],
+    "clangd.fallbackFlags": [
+        "--target=i386-unknown-none-elf",
+        "-std=gnu99",
+        "-ffreestanding",
+        "-nostdinc",
+        "-IC:\\Users\\wwg\\Documents\\MyOS\\include",
+        "-IC:\\Users\\wwg\\Documents\\MyOS\\mm"
+    ],
+    "editor.gotoLocation.multipleDefinitions": "peek",
+    "editor.gotoLocation.multipleReferences": "peek",
+    "[c]": {
+        "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
+    },
+    "[cpp]": {
+        "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
     }
 }

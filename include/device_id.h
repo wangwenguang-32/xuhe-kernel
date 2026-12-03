@@ -1,7 +1,7 @@
-#ifndef MYOS_DEVICE_ID_H
-#define MYOS_DEVICE_ID_H
+#ifndef XUHE_DEVICE_ID_H
+#define XUHE_DEVICE_ID_H
 #include <stdint.h>
-/* MyOS numbering, not Linux's dev_t ABI: 16-bit major + 16-bit minor.
+/* Xuhe Kernel numbering, not Linux's dev_t ABI: 16-bit major + 16-bit minor.
  * Major zero is reserved. Components must be <= DEVICE_NUMBER_MAX. */
 typedef uint32_t device_id_t;
 #define DEVICE_NUMBER_MAX 0xffffU

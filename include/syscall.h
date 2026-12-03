@@ -1,5 +1,5 @@
-#ifndef MYOS_SYSCALL_H
-#define MYOS_SYSCALL_H
+#ifndef XUHE_SYSCALL_H
+#define XUHE_SYSCALL_H
 /* POSIX does not define trap numbers. These follow the Linux i386 ABI.
  * Defining a number does not imply the corresponding call is implemented. */
 #define SYS_EXIT 1
@@ -11,8 +11,8 @@
 #define SYS_WAITPID 7
 #define SYS_SCHED_YIELD 158
 
-/* MyOS-only wait-for-wakeup operation; NOT POSIX wait()/waitpid(). */
-#define SYS_MYOS_WAIT 0x10000
+/* Xuhe Kernel-only wait-for-wakeup operation; NOT POSIX wait()/waitpid(). */
+#define SYS_XUHE_WAIT 0x10000
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
@@ -31,4 +31,4 @@ int32_t sys_write(uint32_t fd, uint32_t user_buffer, uint32_t count);
 int32_t sys_close(uint32_t fd);
 int32_t syscall_dispatch(const struct syscall_frame *frame);
 #endif /* !__ASSEMBLER__ */
-#endif /* MYOS_SYSCALL_H */
+#endif /* XUHE_SYSCALL_H */

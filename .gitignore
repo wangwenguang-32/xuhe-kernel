@@ -1,3 +1,5 @@
 *.o
 *.o.d
 *.img
+/compile_commands.json
+/.cache/

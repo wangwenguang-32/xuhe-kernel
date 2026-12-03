@@ -1,5 +1,5 @@
-#ifndef MYOS_SLAB_H
-#define MYOS_SLAB_H
+#ifndef XUHE_SLAB_H
+#define XUHE_SLAB_H
 
 #include <stdint.h>
 

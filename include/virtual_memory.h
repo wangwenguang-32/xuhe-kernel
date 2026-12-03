@@ -1,5 +1,5 @@
-#ifndef MYOS_VIRTUAL_MEMORY_H
-#define MYOS_VIRTUAL_MEMORY_H
+#ifndef XUHE_VIRTUAL_MEMORY_H
+#define XUHE_VIRTUAL_MEMORY_H
 
 #include <stdint.h>
 #include <list.h>

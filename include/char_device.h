@@ -1,5 +1,5 @@
-#ifndef MYOS_CHAR_DEVICE_H
-#define MYOS_CHAR_DEVICE_H
+#ifndef XUHE_CHAR_DEVICE_H
+#define XUHE_CHAR_DEVICE_H
 #include <device_id.h>
 #define CHAR_MAJOR_TTY 4U
 #define CHAR_ERR_INVALID -1

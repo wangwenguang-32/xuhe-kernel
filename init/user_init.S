@@ -21,7 +21,7 @@ user_init_start:
     movl %edi, %ebx
     movl $SYS_CLOSE, %eax                  # SYS_CLOSE
     int $0x80
-3:  movl $SYS_MYOS_WAIT, %eax
+3:  movl $SYS_XUHE_WAIT, %eax
     int $0x80
     jmp 3b
 terminal_path:

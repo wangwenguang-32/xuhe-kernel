@@ -29,8 +29,8 @@
  *    Virtual hardware definitions for the VMware SVGA II device.
  */
 
-#ifndef MYOS_SVGA_REGISTERS_H
-#define MYOS_SVGA_REGISTERS_H
+#ifndef XUHE_SVGA_REGISTERS_H
+#define XUHE_SVGA_REGISTERS_H
 
 #include <stdint.h>
 /*

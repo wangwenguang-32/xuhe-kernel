@@ -1,5 +1,5 @@
-#ifndef MYOS_PHYSICAL_MEMORY_H
-#define MYOS_PHYSICAL_MEMORY_H
+#ifndef XUHE_PHYSICAL_MEMORY_H
+#define XUHE_PHYSICAL_MEMORY_H
 
 #include <stdint.h>
 #include <gfp.h>

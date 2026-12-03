@@ -1,5 +1,5 @@
-#ifndef MYOS_DIRECT_MAP_H
-#define MYOS_DIRECT_MAP_H
+#ifndef XUHE_DIRECT_MAP_H
+#define XUHE_DIRECT_MAP_H
 #include <stdint.h>
 #include <paging.h>
 /* Bootstrap mapping covers the first 8 MiB before the final CR3 switch. */

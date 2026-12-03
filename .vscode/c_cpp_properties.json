@@ -4,6 +4,7 @@
             "name": "Linux",
             "includePath": [
                 "${workspaceFolder}/include",
+                "${workspaceFolder}/mm",
                 "${workspaceFolder}/**"
             ],
             "defines": [],
@@ -26,6 +27,7 @@
             "name": "Win32",
             "includePath": [
                 "${workspaceFolder}/include",
+                "${workspaceFolder}/mm",
                 "${workspaceFolder}/**"
             ],
             "defines": [],

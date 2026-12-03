@@ -1,5 +1,5 @@
-#ifndef MYOS_BLOCK_DEVICE_H
-#define MYOS_BLOCK_DEVICE_H
+#ifndef XUHE_BLOCK_DEVICE_H
+#define XUHE_BLOCK_DEVICE_H
 #include <stdint.h>
 #include <device_id.h>
 #ifdef __cplusplus

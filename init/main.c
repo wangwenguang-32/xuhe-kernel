@@ -25,6 +25,7 @@ void main(uint32_t magic, uint32_t boot_info_physical)
 {
 	__asm__ volatile("cli" ::: "memory");
 	cls();
+	printf("[boot] Xuhe Kernel\n");
 	init_idt();
 	if (magic != MULTIBOOT2_BOOTLOADER_MAGIC || (boot_info_physical & 7U) ||
 	    !direct_map_contains_physical(boot_info_physical, 8))

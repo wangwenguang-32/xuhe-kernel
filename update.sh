@@ -30,7 +30,6 @@ if [ -z "$LOOP_DEV" ]; then
 fi
  
 # 关联镜像到loop设备
-echo "关联 $IMG_FILE 到 $LOOP_DEV"
 losetup -P "$LOOP_DEV" "$IMG_FILE"
  
 # 构造分区设备名
@@ -44,11 +43,7 @@ if ! fdisk -l "$LOOP_DEV" | grep -q "${LOOP_DEV}p${PARTITION_NUM}"; then
 fi
  
 # 挂载分区
-echo "挂载 $PART_DEV 到 $MOUNT_DIR"
 mount "$PART_DEV" "$MOUNT_DIR"
-echo -e "\n挂载成功！"
 echo -e "\n更新成功！"
 cp  kernel.bin ./hdc/boot/
-echo "sudo umount $MOUNT_DIR && sudo losetup -d $LOOP_DEV"
-echo -e "\n卸载成功"
 sudo umount $MOUNT_DIR && sudo losetup -d $LOOP_DEV

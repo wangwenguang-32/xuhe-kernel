@@ -1,5 +1,5 @@
-#ifndef MYOS_PARTITION_H
-#define MYOS_PARTITION_H
+#ifndef XUHE_PARTITION_H
+#define XUHE_PARTITION_H
 #include <device_id.h>
 /* Scan once, before mounting. Returns number registered, or negative error.
  * Parent minor must be aligned to BLOCK_DISK_MINOR_STRIDE. */

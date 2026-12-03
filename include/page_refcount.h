@@ -1,5 +1,5 @@
-#ifndef MYOS_PAGE_REFCOUNT_H
-#define MYOS_PAGE_REFCOUNT_H
+#ifndef XUHE_PAGE_REFCOUNT_H
+#define XUHE_PAGE_REFCOUNT_H
 
 #include <stdint.h>
 

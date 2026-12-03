@@ -1,5 +1,5 @@
-#ifndef MYOS_HIGHMEM_H
-#define MYOS_HIGHMEM_H
+#ifndef XUHE_HIGHMEM_H
+#define XUHE_HIGHMEM_H
 
 #include <stdint.h>
 

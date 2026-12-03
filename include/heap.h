@@ -1,5 +1,5 @@
-#ifndef MYOS_HEAP_H
-#define MYOS_HEAP_H
+#ifndef XUHE_HEAP_H
+#define XUHE_HEAP_H
 
 #include <stdint.h>
 

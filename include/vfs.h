@@ -1,5 +1,5 @@
-#ifndef MYOS_VFS_H
-#define MYOS_VFS_H
+#ifndef XUHE_VFS_H
+#define XUHE_VFS_H
 #include <stdint.h>
 #define VFS_READ 1U
 #define VFS_WRITE 2U
