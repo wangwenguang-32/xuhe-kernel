@@ -33,12 +33,12 @@ static int32_t dispatch_user_call(const struct syscall_frame *frame)
 /* Boot init has no error-output descriptor yet. */
 int32_t syscall_dispatch(const struct syscall_frame *frame)
 {
-	int trace = frame && current && current == init_process &&
-		(frame->eax == SYS_OPEN || frame->eax == SYS_WRITE ||
-		 frame->eax == SYS_CLOSE);
+	static uint32_t traced_calls;
+	int trace = frame && traced_calls < 8;
 	int32_t result;
 
 	if (trace) {
+		traced_calls++;
 		printf("[init syscall] nr=%u cs=0x%x\n",
 		       frame->eax, frame->cs);
 		printf("[init syscall] arg1=0x%x arg2=0x%x arg3=%u\n",
