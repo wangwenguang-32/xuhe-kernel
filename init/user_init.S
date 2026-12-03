@@ -6,6 +6,10 @@
 user_init_start:
     call 1f
 1:  popl %esi
+	leal (entry_message-1b)(%esi), %eax
+	pushl %eax
+	call user_print
+	addl $4, %esp
     leal (terminal_path-1b)(%esi), %ebx
     movl $2, %ecx                  # VFS_WRITE
     movl $SYS_OPEN, %eax                  # SYS_OPEN
@@ -24,6 +28,30 @@ user_init_start:
 3:  movl $SYS_XUHE_WAIT, %eax
     int $0x80
     jmp 3b
+# i386 cdecl: int user_print(const char *text).
+# Returns bytes written or a negative error; EBX/ESI/EDI/EBP preserved.
+user_print:
+	pushl %ebx
+	movl 8(%esp), %ebx
+	xorl %ecx, %ecx
+.Lprint_length:
+	cmpl $4096, %ecx
+	jae .Lprint_too_long
+	cmpb $0, (%ebx,%ecx)
+	je .Lprint_write
+	incl %ecx
+	jmp .Lprint_length
+.Lprint_write:
+	movl $SYS_XUHE_CONSOLE_WRITE, %eax
+	int $0x80
+	popl %ebx
+	ret
+.Lprint_too_long:
+	movl $-22, %eax
+	popl %ebx
+	ret
+entry_message:
+	.asciz "[user init] user_print reached ring 3 (no VFS).\n"
 terminal_path:
     .asciz "/dev/tty0"
 message:

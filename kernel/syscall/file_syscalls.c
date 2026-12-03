@@ -6,6 +6,8 @@
 #include <direct_map.h>
 #include <highmem.h>
 #include <physical_memory.h>
+#include <vga.h>
+#include <mm_lock.h>
 
 #define ERR_FAULT -14
 #define ERR_BAD_FD -9
@@ -152,4 +154,32 @@ int32_t sys_close(uint32_t fd)
 	if (!result)
 		current->files[fd] = 0;
 	return result;
+}
+
+/* Debug console path: validated user copy, then VGA; no file or fd lookup. */
+int32_t sys_console_write(uint32_t address, uint32_t count)
+{
+	uint8_t buffer[128];
+	uint32_t done = 0;
+
+	if (count > IO_LIMIT)
+		return -22;
+	if (!count)
+		return 0;
+	if (user_range(address, count, 0))
+		return ERR_FAULT;
+	while (done < count) {
+		uint32_t take = count - done, flags, i;
+
+		if (take > sizeof(buffer))
+			take = sizeof(buffer);
+		if (copy_user(address + done, buffer, take, 0))
+			return done ? (int32_t)done : ERR_FAULT;
+		flags = mm_irq_save();
+		for (i = 0; i < take; i++)
+			vga_putchar(buffer[i]);
+		mm_irq_restore(flags);
+		done += take;
+	}
+	return done;
 }

@@ -13,6 +13,8 @@
 
 /* Xuhe Kernel-only wait-for-wakeup operation; NOT POSIX wait()/waitpid(). */
 #define SYS_XUHE_WAIT 0x10000
+/* Debug console: EBX=user buffer, ECX=length; bypasses VFS. */
+#define SYS_XUHE_CONSOLE_WRITE 0x10001
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
@@ -29,6 +31,7 @@ int32_t sys_open(uint32_t user_path, uint32_t flags);
 int32_t sys_read(uint32_t fd, uint32_t user_buffer, uint32_t count);
 int32_t sys_write(uint32_t fd, uint32_t user_buffer, uint32_t count);
 int32_t sys_close(uint32_t fd);
+int32_t sys_console_write(uint32_t user_buffer, uint32_t count);
 int32_t syscall_dispatch(const struct syscall_frame *frame);
 #endif /* !__ASSEMBLER__ */
 #endif /* XUHE_SYSCALL_H */

@@ -15,6 +15,8 @@ static int32_t dispatch_user_call(const struct syscall_frame *frame)
 		current->state = TASK_INTERRUPTIBLE;
 		schedule();
 		return 0;
+	case SYS_XUHE_CONSOLE_WRITE:
+		return sys_console_write(frame->ebx, frame->ecx);
 	case SYS_OPEN:
 		return sys_open(frame->ebx, frame->ecx);
 	case SYS_READ:
