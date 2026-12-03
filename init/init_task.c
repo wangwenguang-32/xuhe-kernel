@@ -73,12 +73,9 @@ static int check_user_init(void)
 	uint32_t *table;
 
 	__asm__ volatile("movl %%cr3, %0" : "=r"(cr3));
-	printf("[user-entry v2] CR3=0x%x expected=0x%x\n",
-	       cr3, (uint32_t)directory - PAGE_OFFSET);
 	if ((cr3 & ~4095U) != (uint32_t)directory - PAGE_OFFSET)
 		return -1;
 	pde = directory->entries[INIT_ENTRY >> 22];
-	printf("[user-entry v2] code PDE=0x%x\n", pde);
 	if ((pde & (PAGE_PRESENT | PAGE_USER)) !=
 	    (PAGE_PRESENT | PAGE_USER) || (pde & 0x80U))
 		return -1;
@@ -86,7 +83,6 @@ static int check_user_init(void)
 	if (!table)
 		return -1;
 	pte = table[(INIT_ENTRY >> 12) & 1023U];
-	printf("[user-entry v2] code PTE=0x%x length=%u\n", pte, length);
 	if ((pte & (PAGE_PRESENT | PAGE_USER)) !=
 	    (PAGE_PRESENT | PAGE_USER) || !length || length > PAGE_SIZE)
 		return -1;
@@ -97,7 +93,7 @@ static int check_user_init(void)
 		;
 	kunmap_page(code);
 	if (i != length) {
-		printf("[user-entry v2] code mismatch at byte %u\n", i);
+		printf("[init] user code mismatch at byte %u\n", i);
 		return -1;
 	}
 	pde = directory->entries[INIT_STACK_PAGE >> 22];
@@ -107,11 +103,9 @@ static int check_user_init(void)
 	if (!table)
 		return -1;
 	pte = table[(INIT_STACK_PAGE >> 12) & 1023U];
-	printf("[user-entry v2] stack PDE=0x%x PTE=0x%x\n", pde, pte);
 	physical = pte & ~4095U;
 	if ((pte & 7U) != 7U || !physical_page_refcount(physical))
 		return -1;
-	printf("[user-entry v2] image verified; next instruction enters ring 3.\n");
 	return 0;
 }
 
@@ -121,7 +115,7 @@ void init_main(void *argument)
 	printf("[task] Entering user init, pid=%d\n", current->pid);
 	__asm__ volatile("cli" ::: "memory");
 	if (check_user_init()) {
-		printf("[user-entry v2] validation FAILED.\n");
+		printf("[init] user entry validation failed.\n");
 		for (;;)
 			__asm__ volatile("hlt");
 	}

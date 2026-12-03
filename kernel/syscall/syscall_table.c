@@ -1,9 +1,8 @@
 #include <syscall.h>
 #include <process.h>
 #include <scheduler.h>
-#include <printf.h>
 
-static int32_t dispatch_user_call(const struct syscall_frame *frame)
+int32_t syscall_dispatch(const struct syscall_frame *frame)
 {
 	if (!frame || (frame->cs & 3U) != 3U || !current)
 		return -38;
@@ -28,27 +27,4 @@ static int32_t dispatch_user_call(const struct syscall_frame *frame)
 	default:
 		return -38;
 	}
-}
-
-/* Boot init has no error-output descriptor yet. */
-int32_t syscall_dispatch(const struct syscall_frame *frame)
-{
-	static uint32_t traced_calls;
-	int trace = frame && traced_calls < 8;
-	int32_t result;
-
-	if (trace) {
-		traced_calls++;
-		printf("[init syscall] nr=%u cs=0x%x\n",
-		       frame->eax, frame->cs);
-		printf("[init syscall] arg1=0x%x arg2=0x%x arg3=%u\n",
-		       frame->ebx, frame->ecx, frame->edx);
-	}
-	if (frame && current && current == init_process &&
-	    frame->eax == SYS_XUHE_WAIT)
-		printf("[init syscall] user init reached wait.\n");
-	result = dispatch_user_call(frame);
-	if (trace)
-		printf("[init syscall] nr=%u result=%d\n", frame->eax, result);
-	return result;
 }
