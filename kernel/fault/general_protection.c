@@ -2,10 +2,32 @@
 #include <process.h>
 #include <stdint.h>
 
-void do_general_protection(uint32_t error_code)
+/* The shared error_code assembly entry passes the CPU return frame second. */
+void do_general_protection(uint32_t error_code, const uint32_t *frame)
 {
+	struct {
+		uint16_t limit;
+		uint32_t base;
+	} __attribute__((packed)) gdtr, idtr;
+	uint32_t cr3;
+	uint16_t tr;
 
-	printf("general_protection:%d\n", error_code);
-	while (1)
-		;
+	__asm__ volatile("cli" ::: "memory");
+	__asm__ volatile("movl %%cr3, %0" : "=r"(cr3));
+	__asm__ volatile("sgdt %0" : "=m"(gdtr));
+	__asm__ volatile("sidt %0" : "=m"(idtr));
+	__asm__ volatile("str %0" : "=r"(tr));
+	printf("\n[GENERAL PROTECTION] error=0x%x CR3=0x%x\n",
+	       error_code, cr3);
+	printf("EIP=0x%x CS=0x%x EFLAGS=0x%x pid=%d\n",
+	       frame[0], frame[1], frame[2], current ? current->pid : -1);
+	printf("EXT=%u IDT=%u TI=%u selector_index=%u\n",
+	       error_code & 1U, (error_code >> 1) & 1U,
+	       (error_code >> 2) & 1U, error_code >> 3);
+	printf("GDTR base=0x%x limit=0x%x IDTR base=0x%x limit=0x%x TR=0x%x\n",
+	       gdtr.base, gdtr.limit, idtr.base, idtr.limit, tr);
+	if ((frame[1] & 3U) == 3U)
+		printf("User ESP=0x%x SS=0x%x\n", frame[3], frame[4]);
+	for (;;)
+		__asm__ volatile("hlt");
 }
