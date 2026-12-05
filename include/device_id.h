@@ -20,8 +20,8 @@ static inline uint32_t device_id_minor(device_id_t id)
 {
 	return id & 0xffffU;
 }
-/* One storage family; minors 0..15 reserved for disk0 and its partitions,
- * 16..31 for disk1, etc. This is a local project convention. */
-#define BLOCK_MAJOR_AHCI 8U
-#define BLOCK_DISK_MINOR_STRIDE 16U
+/* Block and character registries have separate number namespaces.
+ * Majors are allocated per operations table; minors per registered device.
+ * Partition relationships are stored in parent/start_lba, not encoded in IDs.
+ */
 #endif

@@ -1,5 +1,6 @@
 #include <block_device.h>
 #include <common.h>
+#include <mm_lock.h>
 #include "block_internal.h"
 
 #define MAX_BLOCK_DEVICES 16U
@@ -54,31 +55,75 @@ void blk_init(void)
 	if (!cache_ready && !blk_cache_init())
 		cache_ready = 1;
 }
+/* An operations table identifies a driver family within this registry. */
+static device_id_t allocate_device_id(const block_device_t *device)
+{
+	uint32_t major = 0, minor, i;
+
+	if (device->parent)
+		major = device_id_major(device->parent->device_id);
+	for (i = 0; !major && i < device_count; i++)
+		if (devices[i]->operations == device->operations)
+			major = device_id_major(devices[i]->device_id);
+	if (!major) {
+		for (major = 1; major <= DEVICE_NUMBER_MAX; major++) {
+			for (i = 0; i < device_count; i++)
+				if (device_id_major(devices[i]->device_id) == major)
+					break;
+			if (i == device_count)
+				break;
+		}
+	}
+	if (major > DEVICE_NUMBER_MAX)
+		return DEVICE_ID_INVALID;
+	for (minor = 0; minor <= DEVICE_NUMBER_MAX; minor++) {
+		device_id_t id = device_id_make(major, minor);
+
+		for (i = 0; i < device_count; i++)
+			if (devices[i]->device_id == id)
+				break;
+		if (i == device_count)
+			return id;
+	}
+	return DEVICE_ID_INVALID;
+}
+
 int blk_register(block_device_t *device)
 {
-	if (!device || !device_id_major(device->device_id) || !device->name ||
-	    !*device->name || !device->sectors || device->sector_size != 512 ||
-	    !device->operations || !device->operations->read ||
-	    !device->operations->write)
+	uint32_t flags;
+	device_id_t id;
+	int result = -1;
+
+	if (!device || !device->name || !*device->name || !device->sectors ||
+	    device->sector_size != 512 || !device->operations ||
+	    !device->operations->read || !device->operations->write)
 		return -1;
+	flags = mm_irq_save();
+	if (registered(device)) {
+		result = 0;
+		goto out;
+	}
+	if (device->device_id != DEVICE_ID_INVALID ||
+	    blk_device_find(device->name) || device_count == MAX_BLOCK_DEVICES)
+		goto out;
 	if (device->parent &&
 	    (!registered(device->parent) || device->parent->parent ||
 	     device->sector_size != device->parent->sector_size ||
 	     device->start_lba >= device->parent->sectors ||
 	     device->sectors > device->parent->sectors - device->start_lba))
-		return -1;
-	if (registered(device))
-		return 0;
-	if (blk_device_lookup(device->device_id) ||
-	    blk_device_find(device->name))
-		return -1;
-	if (device_count == MAX_BLOCK_DEVICES)
-		return -1;
+		goto out;
 	blk_init();
 	if (!cache_ready)
-		return -1;
+		goto out;
+	id = allocate_device_id(device);
+	if (!id)
+		goto out;
+	device->device_id = id;
 	devices[device_count++] = device;
-	return 0;
+	result = 0;
+out:
+	mm_irq_restore(flags);
+	return result;
 }
 block_device_t *blk_device_get(uint32_t index)
 {
@@ -136,8 +181,7 @@ int blk_read_device(block_device_t *device, uint64_t lba, void *buffer,
 	}
 	return 0;
 }
-int blk_write_device(block_device_t *device, uint64_t lba, const void *buffer,
-		     uint32_t count)
+int blk_write_device(block_device_t *device, uint64_t lba, const void *buffer,uint32_t count)
 {
 	if (!buffer || !valid_range(device, lba, count))
 		return -1;

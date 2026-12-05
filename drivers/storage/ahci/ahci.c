@@ -39,8 +39,6 @@
 
 #define HBA_PXIS_TFES (1U << 30)
 
-#define PCI_AHCI_VENDORID 0x8086
-#define PCI_AHCI_DEVICEID 0x2922
 
 typedef struct {
 	uint8_t fis_type;
@@ -196,15 +194,16 @@ static int ahci_block_write(block_device_t *device, uint64_t lba,
 	dma_unmap_buffer(handle, count * 512);
 	return result;
 }
-static const block_operations_t ahci_block_operations = {ahci_block_read,
-							 ahci_block_write, 0};
+static const block_operations_t ahci_block_operations = {
+	ahci_block_read,
+	ahci_block_write,
+	0
+};
 static block_device_t ahci_block_device;
 static int ahci_register_block(void)
 {
 	if (!ahci_block_device.sectors) {
-		ahci_block_device.device_id =
-			device_id_make(BLOCK_MAJOR_AHCI, 0);
-		ahci_block_device.name = "ahci0";
+		ahci_block_device.name = "sda";
 		ahci_block_device.sectors = ahci_get_disk_size();
 		ahci_block_device.sector_size = 512;
 		ahci_block_device.operations = &ahci_block_operations;
@@ -213,29 +212,23 @@ static int ahci_register_block(void)
 					 : -1;
 }
 
-int ahci_init(void)
+static int ahci_initialize_controller(void)
 {
 	if (initialized)
 		return failed ? AHCI_ERR_CMD_FAILED : ahci_register_block();
 
-	if (!PCI_FindDevice(PCI_AHCI_VENDORID, PCI_AHCI_DEVICEID, &ahci.addr)) {
-
-		return AHCI_ERR_NOT_FOUND;
-	}
-
+	if (PCI_Read32(&ahci.addr, 0x24) & 1U)
+		return AHCI_ERR_MMIO_NOT_SET;
 	ahci.mmio_pa = (uint32_t)PCI_GetBarAddr(&ahci.addr, 5);
 	ahci.mmio_size = PCI_GetBarSize(&ahci.addr, 5);
 	if (!ahci.mmio_pa || ahci.mmio_size < 0x180)
 		return AHCI_ERR_MMIO_NOT_SET;
 	ahci_mmio = (uint32_t *)iomap(ahci.mmio_pa, ahci.mmio_size);
+	if (!ahci_mmio)
+		return AHCI_ERR_NO_MEMORY;
 	uint16_t command = PCI_GetCommand(&ahci.addr) | PCI_CMD_MEM_SPACE |
-			   PCI_CMD_BUS_MASTER;
+			   PCI_CMD_BUS_MASTER | PCI_CMD_INT_DISABLE;
 	PCI_SetCommand(&ahci.addr, command);
-
-	if (ahci_mmio == 0) {
-
-		return -1;
-	}
 
 	ahci_mmio[AHCI_GHC / 4] =
 		(ahci_mmio[AHCI_GHC / 4] | (1U << 31)) & ~(1U << 1);
@@ -299,6 +292,42 @@ int ahci_init(void)
 	ahci.cmdtbl_pa = cmdtbl_pa;
 
 	return ahci_register_block();
+}
+
+/* This backend has one global controller/port. Never overwrite a live one. */
+static int controller_claimed;
+
+int ahci_probe(const struct pci_device *device)
+{
+	if (!device || device->class_code != 1 || device->subclass != 6 ||
+	    device->programming_interface != 1 || (device->header_type & 0x7f))
+		return AHCI_ERR_NOT_FOUND;
+	if (controller_claimed)
+		return AHCI_ERR_CONTROLLER_BUSY;
+	controller_claimed = 1;
+	ahci.addr = device->address;
+	return ahci_initialize_controller();
+}
+
+static const struct pci_device_id ahci_ids[] = {
+	{
+		.vendor_id = PCI_ANY_ID,
+		.device_id = PCI_ANY_ID,
+		.class_code = PCI_CLASS_AHCI,
+		.class_mask = 0xffffffU,
+	},
+};
+
+static const struct pci_driver ahci_pci_driver = {
+	.name = "ahci",
+	.ids = ahci_ids,
+	.id_count = sizeof(ahci_ids) / sizeof(ahci_ids[0]),
+	.probe = ahci_probe,
+};
+
+int ahci_register_driver(void)
+{
+	return pci_register_driver(&ahci_pci_driver);
 }
 
 #define SECTOR_SIZE 512

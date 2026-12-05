@@ -38,7 +38,9 @@ typedef AhciController ahci_controller_t;
 
 extern ahci_controller_t ahci;
 
-int ahci_init(void);
+/* Register before PCI enumeration; probe is called by PCI driver matching. */
+int ahci_register_driver(void);
+int ahci_probe(const struct pci_device *device);
 
 int ahci_read_sector(uint64_t lba, uint32_t buf_pa);
 int ahci_read_sectors(uint64_t lba, uint32_t sector_count, uint32_t buf_pa);
@@ -49,6 +51,7 @@ uint64_t ahci_get_disk_size(void);
 int ahci_is_disk_ready(void);
 uint32_t ahci_get_disk_status(void);
 
+#define AHCI_ERR_CONTROLLER_BUSY -18
 #define AHCI_ERR_NOT_FOUND -16
 #define AHCI_ERR_NO_MEMORY -17
 

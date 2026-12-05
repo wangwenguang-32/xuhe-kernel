@@ -6,7 +6,7 @@
 
 #define PCI_ADDR 0xCF8
 #define PCI_DATA 0xCFC
-#define PCI_MAX_BUS 0x1
+#define PCI_MAX_BUS 256U
 
 // PCI Command 寄存器 位定义
 #define PCI_CMD_IO_SPACE (1 << 0)      // 0: IO 空间使能
@@ -26,7 +26,8 @@ typedef union PCIConfigSpace {
 		uint16_t deviceId;
 		uint16_t command;
 		uint16_t status;
-		uint16_t revisionId;
+		uint8_t revisionId;
+		uint8_t programmingInterface;
 		uint8_t subclass;
 		uint8_t classCode;
 		uint8_t cacheLineSize;
@@ -58,6 +59,54 @@ typedef struct PCIScanState {
 	PCIAddress addr;
 } PCIScanState;
 
+#define PCI_ANY_ID 0xffffU
+#define PCI_CLASS_AHCI 0x010601U
+
+struct pci_driver;
+
+struct pci_device {
+	PCIAddress address;
+	uint16_t vendor_id;
+	uint16_t device_id;
+	uint8_t revision;
+	uint8_t programming_interface;
+	uint8_t subclass;
+	uint8_t class_code;
+	uint8_t header_type;
+	const struct pci_driver *driver;
+	int probe_error;
+};
+
+struct pci_device_id {
+	uint16_t vendor_id;
+	uint16_t device_id;
+	uint32_t class_code; /* class:subclass:programming-interface */
+	uint32_t class_mask;
+};
+
+struct pci_driver {
+	const char *name;
+	const struct pci_device_id *ids;
+	uint32_t id_count;
+	int (*probe)(const struct pci_device *device);
+};
+
+/* Boot-only UP registration: register static drivers before pci_init.
+ * Device records and bound-driver tables live for the kernel lifetime.
+ * No hotplug, unregister or additional PCI segments are supported.
+ */
+int pci_register_driver(const struct pci_driver *driver);
+int pci_init(void);
+uint32_t pci_get_device_count(void);
+const struct pci_device *pci_get_device(uint32_t index);
+
+uint32_t PCI_Read32(PCIAddress *addr, uint8_t offset);
+uint32_t PCI_Read16(PCIAddress *addr, uint8_t offset);
+uint32_t PCI_Read8(PCIAddress *addr, uint8_t offset);
+void PCI_Write32(PCIAddress *addr, uint8_t offset, uint32_t value);
+void PCI_Write16(PCIAddress *addr, uint8_t offset, uint32_t value);
+void PCI_Write8(PCIAddress *addr, uint8_t offset, uint32_t value);
+/* Legacy discovery helpers; initialize PCIScanState to zero before scanning. */
 bool PCI_ScanDevice(PCIScanState *state);
 bool PCI_FindDevice(uint16_t vendorId, uint16_t deviceId, PCIAddress *addrOut);
 uint32_t PCI_GetBarAddr(PCIAddress *addr, uint32_t index);

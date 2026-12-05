@@ -1,160 +1,161 @@
 #include <io.h>
-#include <common.h>
-#include <stdint.h>
 #include <pci.h>
+#include <mm_lock.h>
 
-uint16_t pci_device_count;
-
-uint32_t PCI_Read32(PCIAddress *addr, uint8_t off)
+static uint32_t config_address(const PCIAddress *addr, uint8_t offset)
 {
-	uint8_t bus = addr->bus;
-	uint8_t dev = addr->device;
-	uint8_t func = addr->function;
-	uint32_t address = (1 << 31) | (bus << 16) | (dev << 11) | (func << 8) |
-			   (off & 0xfc);
-
-	outl(PCI_ADDR, address);
-
-	return inl(PCI_DATA);
+	return (1U << 31) | ((uint32_t)addr->bus << 16) |
+	       ((uint32_t)addr->device << 11) |
+	       ((uint32_t)addr->function << 8) | (offset & 0xfc);
 }
 
-uint32_t PCI_Read16(PCIAddress *addr, uint8_t off)
+uint32_t PCI_Read32(PCIAddress *addr, uint8_t offset)
 {
-	uint8_t bus = addr->bus;
-	uint8_t dev = addr->device;
-	uint8_t func = addr->function;
-	uint32_t address = (1 << 31) | (bus << 16) | (dev << 11) | (func << 8) |
-			   (off & 0xfc);
+	uint32_t flags = mm_irq_save(), value;
 
-	outl(PCI_ADDR, address);
-
-	return inw(PCI_DATA);
+	outl(PCI_ADDR, config_address(addr, offset));
+	value = inl(PCI_DATA);
+	mm_irq_restore(flags);
+	return value;
 }
 
-uint32_t PCI_Read8(PCIAddress *addr, uint8_t off)
+uint32_t PCI_Read16(PCIAddress *addr, uint8_t offset)
 {
-	uint8_t bus = addr->bus;
-	uint8_t dev = addr->device;
-	uint8_t func = addr->function;
-	uint32_t address = (1 << 31) | (bus << 16) | (dev << 11) | (func << 8) |
-			   (off & 0xfc);
+	uint32_t flags = mm_irq_save(), value;
 
-	outl(PCI_ADDR, address);
-
-	return inb(PCI_DATA);
+	outl(PCI_ADDR, config_address(addr, offset));
+	value = inw(PCI_DATA + (offset & 2));
+	mm_irq_restore(flags);
+	return value;
 }
 
-void PCI_Write32(PCIAddress *addr, uint8_t off, uint32_t data)
+uint32_t PCI_Read8(PCIAddress *addr, uint8_t offset)
 {
-	uint8_t bus = addr->bus;
-	uint8_t dev = addr->device;
-	uint8_t func = addr->function;
-	uint32_t address = (1 << 31) | (bus << 16) | (dev << 11) | (func << 8) |
-			   (off & 0xfc);
+	uint32_t flags = mm_irq_save(), value;
 
-	outl(PCI_ADDR, address);
-	outl(PCI_DATA, data);
+	outl(PCI_ADDR, config_address(addr, offset));
+	value = inb(PCI_DATA + (offset & 3));
+	mm_irq_restore(flags);
+	return value;
 }
 
-void PCI_Write16(PCIAddress *addr, uint8_t off, uint32_t data)
+void PCI_Write32(PCIAddress *addr, uint8_t offset, uint32_t value)
 {
-	uint8_t bus = addr->bus;
-	uint8_t dev = addr->device;
-	uint8_t func = addr->function;
-	uint32_t address = (1 << 31) | (bus << 16) | (dev << 11) | (func << 8) |
-			   (off & 0xfc);
+	uint32_t flags = mm_irq_save();
 
-	outl(PCI_ADDR, address);
-	outw(PCI_DATA, data);
+	outl(PCI_ADDR, config_address(addr, offset));
+	outl(PCI_DATA, value);
+	mm_irq_restore(flags);
 }
 
-void PCI_Write8(PCIAddress *addr, uint8_t off, uint32_t data)
+void PCI_Write16(PCIAddress *addr, uint8_t offset, uint32_t value)
 {
-	uint8_t bus = addr->bus;
-	uint8_t dev = addr->device;
-	uint8_t func = addr->function;
-	uint32_t address = (1 << 31) | (bus << 16) | (dev << 11) | (func << 8) |
-			   (off & 0xfc);
+	uint32_t flags = mm_irq_save();
 
-	outl(PCI_ADDR, address);
-	outb(PCI_DATA, data);
+	outl(PCI_ADDR, config_address(addr, offset));
+	outw(PCI_DATA + (offset & 2), value);
+	mm_irq_restore(flags);
+}
+
+void PCI_Write8(PCIAddress *addr, uint8_t offset, uint32_t value)
+{
+	uint32_t flags = mm_irq_save();
+
+	outl(PCI_ADDR, config_address(addr, offset));
+	outb(PCI_DATA + (offset & 3), value);
+	mm_irq_restore(flags);
 }
 
 bool PCI_ScanDevice(PCIScanState *state)
 {
-	PCIConfigSpace config;
-	config.words[0] = PCI_Read32(&state->nextAddr, 0);
-	state->addr = state->nextAddr;
-	state->nextAddr.function++;
+	PCIAddress current;
+	uint32_t identity;
 
-	if (state->nextAddr.function == 0x08) {
-		state->nextAddr.function = 0;
-		state->nextAddr.device++;
-		if (state->nextAddr.device == 0x20) {
-			state->nextAddr.device = 0;
-			state->nextAddr.bus++;
-			if (state->nextAddr.bus == PCI_MAX_BUS) {
-				return false;
+	if (!state)
+		return false;
+	while (state->nextAddr.device < 32) {
+		current = state->nextAddr;
+		if (++state->nextAddr.function == 8) {
+			state->nextAddr.function = 0;
+			if (++state->nextAddr.device == 32 &&
+			    (uint32_t)state->nextAddr.bus + 1 < PCI_MAX_BUS) {
+				state->nextAddr.device = 0;
+				state->nextAddr.bus++;
 			}
 		}
-	}
-
-	if (config.words[0] != 0xFFFFFFFFUL) {
-		state->vendorId = config.vendorId;
-		state->deviceId = config.deviceId;
+		identity = PCI_Read32(&current, 0);
+		if ((identity & 0xffffU) == 0xffffU)
+			continue;
+		state->addr = current;
+		state->vendorId = identity & 0xffffU;
+		state->deviceId = identity >> 16;
 		return true;
 	}
+	return false;
 }
 
-bool PCI_FindDevice(uint16_t vendorId, uint16_t deviceId, PCIAddress *addrOut)
+bool PCI_FindDevice(uint16_t vendor, uint16_t device, PCIAddress *address)
 {
-	PCIScanState state;
-	state.nextAddr.bus = 0;
-	state.nextAddr.device = 0;
-	state.nextAddr.function = 0;
+	PCIScanState state = {0};
+
+	if (!address)
+		return false;
 	while (PCI_ScanDevice(&state)) {
-		if (state.vendorId == vendorId && state.deviceId == deviceId) {
-			*addrOut = state.addr;
+		if (state.vendorId == vendor && state.deviceId == device) {
+			*address = state.addr;
 			return true;
 		}
 	}
 	return false;
 }
 
+/* These legacy BAR helpers expose only IO or 32-bit memory BARs. */
 uint32_t PCI_GetBarAddr(PCIAddress *addr, uint32_t index)
 {
-	uint32_t bar = PCI_Read32(addr, offsetof(PCIConfigSpace, BAR[index]));
-	if (bar & 1) {
-		bar = bar & 0xFFFFFFFC; // 屏蔽低2位
-	} else {
-		bar = bar & 0xFFFFFFF0; // 屏蔽低4位
-	}
-	return bar;
+	uint32_t bar;
+
+	if (index >= 6)
+		return 0;
+	bar = PCI_Read32(addr, 0x10 + index * 4);
+	if (bar & 1)
+		return bar & ~3U;
+	if (bar & 6)
+		return 0;
+	return bar & ~15U;
 }
 
 uint32_t PCI_GetBarSize(PCIAddress *addr, uint32_t index)
 {
+	uint32_t flags, old, mask;
+	uint16_t command;
+	uint8_t offset;
 
-	uint32_t old = PCI_Read32(addr, offsetof(PCIConfigSpace, BAR[index]));
-
-	PCI_Write32(addr, offsetof(PCIConfigSpace, BAR[index]), 0xFFFFFFFF);
-
-	uint32_t mask = PCI_Read32(addr, offsetof(PCIConfigSpace, BAR[index]));
-
-	PCI_Write32(addr, offsetof(PCIConfigSpace, BAR[index]), old);
-
-	if ((old & 1) == 0)
-		return (~(mask & 0xFFFFFFF0)) + 1;
-	else
-		return (~(mask & 0xFFFFFFFC)) + 1;
+	if (index >= 6)
+		return 0;
+	offset = 0x10 + index * 4;
+	flags = mm_irq_save();
+	old = PCI_Read32(addr, offset);
+	if (!(old & 1) && (old & 6)) {
+		mm_irq_restore(flags);
+		return 0;
+	}
+	command = PCI_GetCommand(addr);
+	PCI_SetCommand(addr, command & ~(PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE));
+	PCI_Write32(addr, offset, 0xffffffffU);
+	mask = PCI_Read32(addr, offset);
+	PCI_Write32(addr, offset, old);
+	PCI_SetCommand(addr, command);
+	mm_irq_restore(flags);
+	mask &= old & 1 ? ~3U : ~15U;
+	return mask ? ~mask + 1 : 0;
 }
 
 void PCI_SetCommand(PCIAddress *addr, uint16_t command)
 {
-	PCI_Write16(addr, offsetof(PCIConfigSpace, command), command);
+	PCI_Write16(addr, 4, command);
 }
 
 uint16_t PCI_GetCommand(PCIAddress *addr)
 {
-	return PCI_Read16(addr, offsetof(PCIConfigSpace, command));
+	return PCI_Read16(addr, 4);
 }

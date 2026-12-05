@@ -1,7 +1,6 @@
 #ifndef XUHE_CHAR_DEVICE_H
 #define XUHE_CHAR_DEVICE_H
 #include <device_id.h>
-#define CHAR_MAJOR_TTY 4U
 #define CHAR_ERR_INVALID -1
 #define CHAR_ERR_NO_DEVICE -2
 #define CHAR_ERR_UNSUPPORTED -3
@@ -23,6 +22,8 @@ struct char_device {
  * No unregister/hotplug. Kernel buffers only, not unchecked user pointers.
  * Positive return is bytes transferred; negative is an error. Zero-length I/O
  * returns zero; a live nonblocking stream with no data returns AGAIN. */
+/* Set device_id to DEVICE_ID_INVALID before first registration.
+ * Success assigns it automatically; repeat registration is idempotent. */
 int char_register(char_device_t *device);
 char_device_t *char_device_lookup(device_id_t id);
 char_device_t *char_device_find(const char *name);

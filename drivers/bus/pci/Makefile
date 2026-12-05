@@ -1,1 +1,1 @@
-obj-y += pci.o
+obj-y += pci.o driver.o

@@ -25,6 +25,8 @@ struct block_device {
 };
 /* Device, name and operations storage must outlive registration. No hot unplug.
  * Current cache supports 512-byte sectors. Calls must be serialized on UP. */
+/* First registration requires device_id == DEVICE_ID_INVALID.
+ * The registry assigns it; partitions inherit their parent driver major. */
 int blk_register(block_device_t *device);
 /* Index is for enumeration only, not a device number. */
 block_device_t *blk_device_get(uint32_t index);

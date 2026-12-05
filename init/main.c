@@ -10,7 +10,9 @@
 #include <boot_info.h>
 #include <physical_memory.h>
 #include <kernel.h>
-#include <vfs.h>
+#include <rootfs.h>
+#include <drivers.h>
+#include <ext2.h>
 #include <process.h>
 #include <scheduler.h>
 
@@ -65,8 +67,12 @@ void main(uint32_t magic, uint32_t boot_info_physical)
 	tty_init();
 	if (tty_register_device())
 		boot_failure("TTY character device registration");
-	if (vfs_init())
-		boot_failure("VFS initialization");
+	if (drivers_init())
+		boot_failure("PCI device discovery");
+	if (rootfs_init())
+		boot_failure("Ext2 root filesystem initialization");
+	if (ext2_selftest_boot())
+		boot_failure("Ext2 self-test");
 	if (apic_init_default())
 		boot_failure("APIC initialization");
 	keyboard_init();

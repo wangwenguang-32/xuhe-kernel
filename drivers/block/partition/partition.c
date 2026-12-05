@@ -10,12 +10,26 @@ static uint32_t partition_used;
 static device_id_t scanned[16];
 static uint32_t scanned_count;
 
+static void make_partition_name(char *name, const char *disk,
+				uint32_t length, uint32_t index)
+{
+	uint32_t j, suffix = length;
+
+	for (j = 0; j < length; j++)
+		name[j] = disk[j];
+	/* sda -> sda1; names ending in digits retain a p separator. */
+	if (disk[length - 1] >= '0' && disk[length - 1] <= '9')
+		name[suffix++] = 'p';
+	name[suffix++] = '1' + index;
+	name[suffix] = 0;
+}
+
 int partition_scan_mbr(device_id_t disk_id)
 {
 	part_t entries[4];
 	block_device_t *disk = blk_device_lookup(disk_id);
-	uint32_t i, count = 0, length = 0, minor = device_id_minor(disk_id);
-	if (!disk || disk->parent || minor % BLOCK_DISK_MINOR_STRIDE ||
+	uint32_t i, count = 0, length = 0;
+	if (!disk || disk->parent ||
 	    scanned_count == 16)
 		return -1;
 	for (i = 0; i < scanned_count; i++)
@@ -39,14 +53,8 @@ int partition_scan_mbr(device_id_t disk_id)
 		block_device_t *part =
 			&partitions[partition_used + count].device;
 		char *name = partitions[partition_used + count].name;
-		for (uint32_t j = 0; j < length; j++)
-			name[j] = disk->name[j];
-		name[length] = 'p';
-		name[length + 1] = '1' + i;
-		name[length + 2] = 0;
+		make_partition_name(name, disk->name, length, i);
 		*part = (block_device_t){0};
-		part->device_id =
-			device_id_make(device_id_major(disk_id), minor + i + 1);
 		part->name = name;
 		part->sectors = entries[i].sector_count;
 		part->sector_size = disk->sector_size;
@@ -54,7 +62,7 @@ int partition_scan_mbr(device_id_t disk_id)
 			disk->operations; /* Routing occurs before cache/backend. */
 		part->parent = disk;
 		part->start_lba = entries[i].start_lba;
-		if (blk_device_lookup(part->device_id) || blk_device_find(name))
+		if (blk_device_find(name))
 			return -1;
 		count++;
 	}

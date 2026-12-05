@@ -21,6 +21,67 @@
 #include <physical_memory.h>
 #include <direct_map.h>
 
+static char command_line[BOOT_COMMAND_LINE_MAX];
+
+static int option_space(char c)
+{
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+int boot_get_option(const char *name, char *value, uint32_t capacity)
+{
+	uint32_t key_length = 0, start, end, i, length;
+	const char *text = command_line;
+	int found = 0;
+
+	if (!name || !value || !capacity)
+		return -1;
+	value[0] = 0;
+	while (name[key_length]) {
+		if (name[key_length] == '=' || option_space(name[key_length]))
+			return -1;
+		key_length++;
+	}
+	if (!key_length)
+		return -1;
+	start = 0;
+	while (text[start]) {
+		while (option_space(text[start]))
+			start++;
+		end = start;
+		while (text[end] && !option_space(text[end]))
+			end++;
+		for (i = 0; i < key_length && start + i < end; i++) {
+			if (text[start + i] != name[i])
+				break;
+		}
+		if (i == key_length && start + i < end && text[start + i] == '=') {
+			length = end - start - i - 1;
+			if (found || !length || length >= capacity)
+				return -1;
+			for (uint32_t j = 0; j < length; j++)
+				value[j] = text[start + i + 1 + j];
+			value[length] = 0;
+			found = 1;
+		}
+		start = end;
+	}
+	return found;
+}
+
+static int save_command_line(const char *text, uint32_t capacity)
+{
+	uint32_t i;
+
+	for (i = 0; i < capacity && i < sizeof(command_line); i++) {
+		command_line[i] = text[i];
+		if (!text[i])
+			return 0;
+	}
+	command_line[0] = 0;
+	return -1;
+}
+
 static void print_string(const char *label, const char *text, uint32_t capacity)
 {
 	char buffer[128];
@@ -50,6 +111,8 @@ static void print_hex64(uint64_t value)
 int multiboot_info_process(unsigned long magic, unsigned long physical)
 {
 	uint32_t size, offset, modules = 0, regions = 0;
+	int have_command_line = 0;
+	command_line[0] = 0;
 	uint8_t *base;
 	if (magic != MULTIBOOT2_BOOTLOADER_MAGIC || (physical & 7) ||
 	    !direct_map_contains_physical(physical, 8))
@@ -75,11 +138,16 @@ int multiboot_info_process(unsigned long magic, unsigned long physical)
 		}
 		switch (tag->type) {
 		case MULTIBOOT_TAG_TYPE_CMDLINE:
+			if (have_command_line ||
+			    save_command_line((const char *)tag + 8, tag->size - 8))
+				return -1;
+			have_command_line = 1;
+			print_string("[boot] Command line: ", command_line,
+				     sizeof(command_line));
+			break;
 		case MULTIBOOT_TAG_TYPE_BOOT_LOADER_NAME:
-			print_string(tag->type == MULTIBOOT_TAG_TYPE_CMDLINE
-					     ? "[boot] Command line: "
-					     : "[boot] Loader: ",
-				     (const char *)tag + 8, tag->size - 8);
+			print_string("[boot] Loader: ", (const char *)tag + 8,
+				     tag->size - 8);
 			break;
 		case MULTIBOOT_TAG_TYPE_MODULE: {
 			struct multiboot_tag_module *module = (void *)tag;

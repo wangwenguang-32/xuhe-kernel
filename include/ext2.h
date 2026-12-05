@@ -144,7 +144,18 @@ typedef struct {
  * @return 0成功，负数表示错误
  */
 int ext2_init(device_id_t device_id);
-/* Read-only VFS mount; no unmount yet. */
+/* Serialized UP operation. ext2_mount defaults to read/write.
+ * Unsupported writable layouts are rejected; use flags for explicit read-only.
+ * No unmount yet; call vfs_sync before stopping the guest.
+ */
+#define EXT2_MOUNT_READ_ONLY 1U
+int ext2_mount_flags(const char *path, device_id_t device_id, uint32_t flags);
+int ext2_sync(void);
+/* Destructive guest test on a separate unmounted Ext2 partition.
+ * Boot execution is opt-in: ext2_selftest=/dev/sda3. No compile flag required.
+ */
+int ext2_selftest(device_id_t device_id);
+int ext2_selftest_boot(void);
 int ext2_mount(const char *path, device_id_t device_id);
 
 /**

@@ -1,17 +1,12 @@
-#include <vfs.h>
+#include "vfs_internal.h"
 #define MOUNTS 8U
 #define FILES 32U
-static struct {
-	char path[VFS_PATH_MAX];
-	uint32_t length;
-	const vfs_operations_t *ops;
-	void *context;
-} mounts[MOUNTS];
+static struct vfs_mount mounts[MOUNTS];
 static uint32_t mount_count;
 static vfs_file_t files[FILES];
 static int initialized;
 
-static int normalize(const char *input, char *output)
+int vfs_normalize_path(const char *input, char *output)
 {
 	uint32_t used = 0;
 	if (!input || *input != '/')
@@ -68,13 +63,36 @@ static int mount_for(const char *path)
 	}
 	return best;
 }
-static const char *relative_path(int mount, const char *path)
+const struct vfs_mount *vfs_find_mount(const char *path)
 {
-	if (mounts[mount].length == 1)
+	int index = mount_for(path);
+
+	return index < 0 ? 0 : &mounts[index];
+}
+
+const char *vfs_mount_relative(const struct vfs_mount *mount, const char *path)
+{
+	if (mount->length == 1)
 		return path;
-	path += mounts[mount].length;
+	path += mount->length;
 	return *path ? path : "/";
 }
+
+int vfs_mount_path_busy(const char *path)
+{
+	uint32_t i, j;
+
+	for (i = 0; i < mount_count; i++) {
+		j = 0;
+		while (path[j] && path[j] == mounts[i].path[j])
+			j++;
+		if (!path[j] &&
+		    (!mounts[i].path[j] || mounts[i].path[j] == '/' || j == 1))
+			return 1;
+	}
+	return 0;
+}
+
 static int valid_file(vfs_file_t *file)
 {
 	for (uint32_t i = 0; i < FILES; i++)
@@ -85,8 +103,8 @@ static int valid_file(vfs_file_t *file)
 int vfs_mount(const char *path, const vfs_operations_t *ops, void *context)
 {
 	char normalized[VFS_PATH_MAX];
-	int length = normalize(path, normalized);
-	if (length < 0 || !ops || !ops->open)
+	int length = vfs_normalize_path(path, normalized);
+	if (length < 0 || !ops || (!ops->open && !(ops->root && ops->open_inode)))
 		return VFS_ERR_INVALID;
 	if (mount_count == MOUNTS)
 		return VFS_ERR_NO_SPACE;
@@ -112,7 +130,7 @@ int vfs_open(const char *path, uint32_t flags, vfs_file_t **result)
 	if (!result)
 		return VFS_ERR_INVALID;
 	*result = 0;
-	if (normalize(path, normalized) < 0 ||
+	if (vfs_normalize_path(path, normalized) < 0 ||
 	    !(flags & (VFS_READ | VFS_WRITE)) ||
 	    (flags & ~(VFS_READ | VFS_WRITE | VFS_CREATE | VFS_TRUNCATE)) ||
 	    ((flags & VFS_TRUNCATE) && !(flags & VFS_WRITE)))
@@ -128,12 +146,22 @@ int vfs_open(const char *path, uint32_t flags, vfs_file_t **result)
 	*file = (vfs_file_t){0};
 	file->flags = flags;
 	file->operations = mounts[mount].ops;
-	int error = file->operations->open(mounts[mount].context,
-					   relative_path(mount, normalized),
-					   flags, file);
+	int error;
+	const char *relative = vfs_mount_relative(&mounts[mount], normalized);
+
+	if (file->operations->root)
+		error = vfs_open_by_inode(&mounts[mount], relative, flags, file);
+	else
+		error = file->operations->open(mounts[mount].context,relative, flags, file);
 	if (error) {
 		*file = (vfs_file_t){0};
 		return error;
+	}
+	if (vfs_inode_get(file->inode)) {
+		if (file->operations->close)
+			file->operations->close(file);
+		*file = (vfs_file_t){0};
+		return VFS_ERR_INVALID;
 	}
 	file->active = 1;
 	*result = file;
@@ -167,36 +195,34 @@ int vfs_seek(vfs_file_t *file, uint64_t position)
 {
 	if (!valid_file(file))
 		return VFS_ERR_INVALID;
-	if (!file->seekable && file->operations != &ramfs_operations &&
-	    file->device_kind != 2)
+	if (!file->seekable)
 		return VFS_ERR_UNSUPPORTED;
-	if (file->device_kind == 2 && (position & 511U))
+	if (file->inode->type == VFS_INODE_BLOCK && (position & 511U))
 		return VFS_ERR_INVALID;
 	file->position = position;
 	return 0;
 }
+int vfs_truncate(vfs_file_t *file, uint64_t size)
+{
+	if (!valid_file(file))
+		return VFS_ERR_INVALID;
+	if (!(file->flags & VFS_WRITE))
+		return VFS_ERR_ACCESS;
+	if (!file->operations->truncate)
+		return VFS_ERR_UNSUPPORTED;
+	return file->operations->truncate(file->inode, size);
+}
+
 int vfs_close(vfs_file_t *file)
 {
 	if (!valid_file(file))
 		return VFS_ERR_INVALID;
 	if (file->operations->close)
 		file->operations->close(file);
+	vfs_inode_t *inode = file->inode;
 	*file = (vfs_file_t){0};
+	vfs_inode_put(inode);
 	return 0;
-}
-int vfs_mkdir(const char *path)
-{
-	char normalized[VFS_PATH_MAX];
-	if (normalize(path, normalized) < 0)
-		return VFS_ERR_INVALID;
-	int mount = mount_for(normalized);
-	if (mount < 0)
-		return VFS_ERR_NOT_FOUND;
-	return mounts[mount].ops->mkdir
-		       ? mounts[mount].ops->mkdir(
-				 mounts[mount].context,
-				 relative_path(mount, normalized))
-		       : VFS_ERR_UNSUPPORTED;
 }
 int vfs_sync(void)
 {
@@ -210,11 +236,34 @@ int vfs_sync(void)
 }
 int vfs_init(void)
 {
+	const struct vfs_mount *root;
+	vfs_inode_t *inode;
+	int error;
+
 	if (initialized)
 		return 0;
-	if (vfs_mount("/", &ramfs_operations, 0) || vfs_mkdir("/dev") ||
-	    vfs_mount("/dev", &devfs_operations, 0))
-		return -1;
+	/* Boot code installs the real root before setting up device access. */
+	root = vfs_find_mount("/");
+	if (!root || root->length != 1)
+		return VFS_ERR_NOT_FOUND;
+	error = vfs_lookup_path("/", &inode);
+	if (error)
+		return error;
+	if (inode->type != VFS_INODE_DIRECTORY)
+		return VFS_ERR_NOT_DIRECTORY;
+	error = vfs_lookup_path("/dev", &inode);
+	if (error == VFS_ERR_NOT_FOUND) {
+		error = vfs_mkdir("/dev");
+		if (error)
+			return error;
+	} else if (error) {
+		return error;
+	} else if (inode->type != VFS_INODE_DIRECTORY) {
+		return VFS_ERR_NOT_DIRECTORY;
+	}
+	error = vfs_mount("/dev", &devfs_operations, 0);
+	if (error)
+		return error;
 	initialized = 1;
 	return 0;
 }

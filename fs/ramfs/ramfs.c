@@ -1,13 +1,21 @@
 #include <vfs.h>
 #include <heap.h>
+
 #define NODES 64U
 #define MAX_FILE_SIZE (64U * 1024)
-static struct ram_node {
-	char path[VFS_PATH_MAX];
+
+struct ram_node {
+	vfs_inode_t inode;
+	struct ram_node *parent;
+	char name[VFS_PATH_MAX];
 	uint8_t *data;
-	uint32_t size, directory;
-} nodes[NODES];
-static uint32_t used;
+};
+
+static struct ram_node nodes[NODES];
+static struct ram_node root_node;
+static uint64_t next_number = 1;
+static const struct vfs_inode_operations ramfs_inode_operations;
+
 static int equal(const char *a, const char *b)
 {
 	while (*a && *a == *b) {
@@ -16,71 +24,160 @@ static int equal(const char *a, const char *b)
 	}
 	return *a == *b;
 }
-static struct ram_node *find(const char *path)
+
+static void evict_inode(vfs_inode_t *inode)
 {
-	for (uint32_t i = 0; i < used; i++)
-		if (equal(nodes[i].path, path))
-			return &nodes[i];
-	return 0;
+	struct ram_node *node = inode->private_data;
+
+	if (inode->links || inode->references)
+		return;
+	kfree(node->data);
+	*node = (struct ram_node){0};
 }
-static int create(const char *path, uint32_t directory,
-		  struct ram_node **result)
+
+static void init_node(struct ram_node *node, uint32_t type)
 {
-	char parent[VFS_PATH_MAX];
-	uint32_t length = 0, slash = 0;
-	while (path[length]) {
-		if (path[length] == '/')
-			slash = length;
-		length++;
-	}
-	if (!length || length >= VFS_PATH_MAX || equal(path, "/"))
-		return VFS_ERR_INVALID;
-	for (uint32_t i = 0; i < slash; i++)
-		parent[i] = path[i];
-	parent[slash] = 0;
-	if (slash) {
-		struct ram_node *p = find(parent);
-		if (!p || !p->directory)
-			return VFS_ERR_NOT_FOUND;
-	}
-	if (used == NODES)
-		return VFS_ERR_NO_SPACE;
-	struct ram_node *node = &nodes[used++];
-	for (uint32_t i = 0; i <= length; i++)
-		node->path[i] = path[i];
-	node->directory = directory;
-	*result = node;
-	return 0;
+	node->inode.number = next_number++;
+	node->inode.type = type;
+	node->inode.mode = type == VFS_INODE_DIRECTORY ? 0755 : 0644;
+	node->inode.links = 1;
+	node->inode.operations = &ramfs_inode_operations;
+	node->inode.private_data = node;
+	node->inode.evict = evict_inode;
 }
-static int open_file(void *context, const char *path, uint32_t flags,
-		     vfs_file_t *file)
+
+static vfs_inode_t *root_inode(void *context)
 {
 	(void)context;
-	struct ram_node *node = find(path);
-	if (!node) {
-		if (!(flags & VFS_CREATE))
-			return VFS_ERR_NOT_FOUND;
-		int error = create(path, 0, &node);
-		if (error)
-			return error;
+	if (!root_node.inode.number)
+		init_node(&root_node, VFS_INODE_DIRECTORY);
+	return &root_node.inode;
+}
+
+static int lookup(vfs_inode_t *directory, const char *name,
+		  vfs_inode_t **result)
+{
+	uint32_t i;
+
+	*result = 0;
+	if (directory->type != VFS_INODE_DIRECTORY)
+		return VFS_ERR_NOT_DIRECTORY;
+	for (i = 0; i < NODES; i++) {
+		if (nodes[i].inode.links &&
+		    nodes[i].parent == directory->private_data &&
+		    equal(nodes[i].name, name)) {
+			*result = &nodes[i].inode;
+			return 0;
+		}
 	}
-	if (node->directory)
+	return VFS_ERR_NOT_FOUND;
+}
+
+static int create_node(vfs_inode_t *directory, const char *name,
+		       uint32_t type, vfs_inode_t **result)
+{
+	vfs_inode_t *existing;
+	struct ram_node *node = 0;
+	uint32_t i, length = 0;
+	int error;
+
+	*result = 0;
+	while (name[length]) {
+		if (name[length] == '/' || length >= VFS_PATH_MAX - 1)
+			return VFS_ERR_INVALID;
+		length++;
+	}
+	if (!length || equal(name, ".") || equal(name, ".."))
+		return VFS_ERR_INVALID;
+	error = lookup(directory, name, &existing);
+	if (!error)
+		return VFS_ERR_EXISTS;
+	if (error != VFS_ERR_NOT_FOUND)
+		return error;
+	for (i = 0; i < NODES; i++) {
+		if (!nodes[i].inode.number) {
+			node = &nodes[i];
+			break;
+		}
+	}
+	if (!node)
+		return VFS_ERR_NO_SPACE;
+	init_node(node, type);
+	node->parent = directory->private_data;
+	for (i = 0; i <= length; i++)
+		node->name[i] = name[i];
+	*result = &node->inode;
+	return 0;
+}
+
+static int create_file(vfs_inode_t *directory, const char *name,
+		       vfs_inode_t **result)
+{
+	return create_node(directory, name, VFS_INODE_REGULAR, result);
+}
+
+static int create_directory(vfs_inode_t *directory, const char *name,
+			    vfs_inode_t **result)
+{
+	return create_node(directory, name, VFS_INODE_DIRECTORY, result);
+}
+
+static int remove_node(vfs_inode_t *directory, const char *name, int is_dir)
+{
+	vfs_inode_t *inode;
+	uint32_t i;
+	int error = lookup(directory, name, &inode);
+
+	if (error)
+		return error;
+	if ((inode->type == VFS_INODE_DIRECTORY) != is_dir)
+		return VFS_ERR_ACCESS;
+	if (is_dir) {
+		for (i = 0; i < NODES; i++) {
+			if (nodes[i].inode.links &&
+			    nodes[i].parent == inode->private_data)
+				return VFS_ERR_NOT_EMPTY;
+		}
+	}
+	inode->links = 0;
+	if (!inode->references)
+		evict_inode(inode);
+	return 0;
+}
+
+static int unlink_node(vfs_inode_t *directory, const char *name)
+{
+	return remove_node(directory, name, 0);
+}
+
+static int rmdir_node(vfs_inode_t *directory, const char *name)
+{
+	return remove_node(directory, name, 1);
+}
+
+static int open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file)
+{
+	struct ram_node *node = inode->private_data;
+
+	if (inode->type != VFS_INODE_REGULAR)
 		return VFS_ERR_ACCESS;
 	if (flags & VFS_TRUNCATE) {
 		kfree(node->data);
 		node->data = 0;
-		node->size = 0;
+		inode->size = 0;
 	}
-	file->private_data = node;
+	file->inode = inode;
+	file->seekable = 1;
 	return 0;
 }
+
 static int32_t read_file(vfs_file_t *file, void *buffer, uint32_t size)
 {
-	struct ram_node *node = file->private_data;
-	if (file->position >= node->size)
+	struct ram_node *node = file->inode->private_data;
+	if (file->position >= node->inode.size)
 		return 0;
-	if (size > node->size - file->position)
-		size = node->size - file->position;
+	if (size > node->inode.size - file->position)
+		size = node->inode.size - file->position;
 	for (uint32_t i = 0; i < size; i++)
 		((uint8_t *)buffer)[i] =
 			node->data[(uint32_t)file->position + i];
@@ -89,20 +186,20 @@ static int32_t read_file(vfs_file_t *file, void *buffer, uint32_t size)
 }
 static int32_t write_file(vfs_file_t *file, const void *buffer, uint32_t size)
 {
-	struct ram_node *node = file->private_data;
+	struct ram_node *node = file->inode->private_data;
 	if (file->position > MAX_FILE_SIZE ||
 	    size > MAX_FILE_SIZE - file->position)
 		return VFS_ERR_NO_SPACE;
 	uint32_t end = (uint32_t)file->position + size;
-	if (end > node->size) {
+	if (end > node->inode.size) {
 		uint8_t *data = (void *)kzalloc(end);
 		if (!data)
 			return VFS_ERR_NO_SPACE;
-		for (uint32_t i = 0; i < node->size; i++)
+		for (uint32_t i = 0; i < node->inode.size; i++)
 			data[i] = node->data[i];
 		kfree(node->data);
 		node->data = data;
-		node->size = end;
+		node->inode.size = end;
 	}
 	for (uint32_t i = 0; i < size; i++)
 		node->data[(uint32_t)file->position + i] =
@@ -110,13 +207,18 @@ static int32_t write_file(vfs_file_t *file, const void *buffer, uint32_t size)
 	file->position = end;
 	return size;
 }
-static int mkdir_node(void *context, const char *path)
-{
-	(void)context;
-	struct ram_node *node;
-	if (equal(path, "/") || find(path))
-		return VFS_ERR_INVALID;
-	return create(path, 1, &node);
-}
-const vfs_operations_t ramfs_operations = {open_file,  read_file, write_file,
-					   mkdir_node, 0,	  0};
+
+static const struct vfs_inode_operations ramfs_inode_operations = {
+	.lookup = lookup,
+	.create = create_file,
+	.mkdir = create_directory,
+	.unlink = unlink_node,
+	.rmdir = rmdir_node,
+};
+
+const vfs_operations_t ramfs_operations = {
+	.read = read_file,
+	.write = write_file,
+	.root = root_inode,
+	.open_inode = open_inode,
+};

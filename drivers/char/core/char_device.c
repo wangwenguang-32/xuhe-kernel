@@ -52,11 +52,42 @@ uint32_t char_device_count(void)
 	mm_irq_restore(flags);
 	return result;
 }
+/* An operations table identifies a driver family within this registry. */
+static device_id_t allocate_device_id(const char_device_t *device)
+{
+	uint32_t major = 0, minor, i;
+
+	for (i = 0; !major && i < count; i++)
+		if (devices[i]->operations == device->operations)
+			major = device_id_major(devices[i]->device_id);
+	if (!major) {
+		for (major = 1; major <= DEVICE_NUMBER_MAX; major++) {
+			for (i = 0; i < count; i++)
+				if (device_id_major(devices[i]->device_id) == major)
+					break;
+			if (i == count)
+				break;
+		}
+	}
+	if (major > DEVICE_NUMBER_MAX)
+		return DEVICE_ID_INVALID;
+	for (minor = 0; minor <= DEVICE_NUMBER_MAX; minor++) {
+		device_id_t id = device_id_make(major, minor);
+
+		for (i = 0; i < count; i++)
+			if (devices[i]->device_id == id)
+				break;
+		if (i == count)
+			return id;
+	}
+	return DEVICE_ID_INVALID;
+}
+
 int char_register(char_device_t *device)
 {
 	uint32_t flags;
-	if (!device || !device_id_major(device->device_id) || !device->name ||
-	    !*device->name || !device->operations ||
+	device_id_t id;
+	if (!device || !device->name || !*device->name || !device->operations ||
 	    (!device->operations->read && !device->operations->write))
 		return CHAR_ERR_INVALID;
 	flags = mm_irq_save();
@@ -65,8 +96,7 @@ int char_register(char_device_t *device)
 			mm_irq_restore(flags);
 			return 0;
 		}
-		if (devices[i]->device_id == device->device_id ||
-		    equal_names(devices[i]->name, device->name)) {
+		if (equal_names(devices[i]->name, device->name)) {
 			mm_irq_restore(flags);
 			return CHAR_ERR_EXISTS;
 		}
@@ -75,6 +105,16 @@ int char_register(char_device_t *device)
 		mm_irq_restore(flags);
 		return CHAR_ERR_NO_SPACE;
 	}
+	if (device->device_id != DEVICE_ID_INVALID) {
+		mm_irq_restore(flags);
+		return CHAR_ERR_INVALID;
+	}
+	id = allocate_device_id(device);
+	if (!id) {
+		mm_irq_restore(flags);
+		return CHAR_ERR_NO_SPACE;
+	}
+	device->device_id = id;
 	devices[count++] = device;
 	mm_irq_restore(flags);
 	return 0;

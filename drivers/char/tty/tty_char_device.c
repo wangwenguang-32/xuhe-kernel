@@ -50,7 +50,6 @@ static const char_operations_t operations = {terminal_read, terminal_write};
 static char_device_t terminal_device;
 int tty_register_device(void)
 {
-	terminal_device.device_id = device_id_make(CHAR_MAJOR_TTY, 0);
 	terminal_device.name = "tty0";
 	terminal_device.operations = &operations;
 	terminal_device.private_data = &tty;
