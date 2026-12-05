@@ -87,7 +87,8 @@ int ext2_selftest(device_id_t device)
 	vfs_file_t *a = 0, *b = 0, *c = 0;
 	vfs_inode_t *root;
 	const char *stage = "prepare";
-	uint64_t offsets[4], fanout, block_size, root_blocks_before;
+	uint64_t offsets[4], fanout, root_blocks_before;
+	uint32_t block_size, sectors_shift;
 	uint64_t position;
 	uint32_t free_blocks_before, free_inodes_before;
 	uint32_t i, checks = 0;
@@ -104,6 +105,7 @@ int ext2_selftest(device_id_t device)
 	prepared = 1;
 	CHECK(!test_fs->failed && !test_fs->readonly && !test_fs->orphans);
 	block_size = test_fs->fs.block_size;
+	sectors_shift = test_fs->super.block_size + 1;
 	fanout = block_size / 4;
 	EXPECT(ext2_get_inode(test_fs, 2, &root), 0);
 	root_blocks_before = root->blocks;
@@ -234,8 +236,8 @@ int ext2_selftest(device_id_t device)
 	CHECK(test_fs->super.free_inodes_count == free_inodes_before);
 	/* The parent directory may legitimately retain a newly grown data block. */
 	CHECK((uint64_t)test_fs->super.free_blocks_count +
-	      root->blocks / (block_size / 512) ==
-	      (uint64_t)free_blocks_before + root_blocks_before / (block_size / 512));
+	      (root->blocks >> sectors_shift) ==
+	      (uint64_t)free_blocks_before + (root_blocks_before >> sectors_shift));
 out:
 	if (a)
 		cleanup_error("close a", vfs_close(a), &result);

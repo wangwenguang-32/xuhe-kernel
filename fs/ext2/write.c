@@ -253,7 +253,8 @@ static int reserved_block(struct ext2_instance *fs, uint32_t number)
 			 fs->fs.blocks_per_group;
 	ext2_group_desc_t *gd = &fs->fs.group_descs[group];
 	uint32_t start = fs->super.first_data_block + group * fs->fs.blocks_per_group;
-	uint32_t tables = ((uint64_t)fs->fs.inodes_per_group * fs->fs.inode_size +
+	/* Mount validation bounds the product to at most 128 MiB. */
+	uint32_t tables = (fs->fs.inodes_per_group * fs->fs.inode_size +
 			   fs->fs.block_size - 1) / fs->fs.block_size;
 	uint32_t gdt = (fs->fs.groups_count * sizeof(*gd) + fs->fs.block_size - 1) /
 		       fs->fs.block_size;
@@ -527,7 +528,8 @@ int ext2_write_contents(vfs_inode_t *inode, uint64_t offset,
 	while (copied < size) {
 		struct ext2_transaction *tx = ext2_tx_begin(fs);
 		ext2_inode_t disk;
-		uint32_t block, within = offset % block_size;
+		/* The range check above guarantees offset fits in 31 bits. */
+		uint32_t block, within = (uint32_t)offset % block_size;
 		uint32_t take = block_size - within, i;
 		uint8_t *data;
 
@@ -554,7 +556,7 @@ int ext2_write_contents(vfs_inode_t *inode, uint64_t offset,
 			}
 		}
 		if (!error)
-			error = ext2_map_write(tx, &disk, offset / block_size, 1, &block);
+			error = ext2_map_write(tx, &disk, (uint32_t)offset / block_size, 1, &block);
 		if (!error) {
 			data = ext2_tx_block(tx, block);
 			if (!data)
@@ -631,7 +633,7 @@ int ext2_resize_inode(vfs_inode_t *inode, uint64_t size)
 	ext2_inode_t disk = {0};
 	uint32_t block_size = fs->fs.block_size, fanout = block_size / 4;
 	uint32_t keep, i, released = 0, base = 12, span = fanout, block;
-	uint64_t tail;
+	uint32_t tail;
 	uint8_t *data;
 	int error;
 
@@ -645,7 +647,8 @@ int ext2_resize_inode(vfs_inode_t *inode, uint64_t size)
 	error = ext2_tx_inode(tx, inode->number, &disk, 0);
 	if (!error && (disk.flags || disk.file_acl || disk.faddr))
 		error = VFS_ERR_UNSUPPORTED;
-	keep = (size + block_size - 1) / block_size;
+	/* size <= INT32_MAX, so even rounding up cannot overflow uint32_t. */
+	keep = ((uint32_t)size + block_size - 1) / block_size;
 	if (!error && size < disk.size) {
 		for (i = 0; !error && i < 12; i++)
 			error = prune_tree(tx, &disk.block[i], 0, i, 1, keep, &released);
@@ -658,7 +661,7 @@ int ext2_resize_inode(vfs_inode_t *inode, uint64_t size)
 		}
 	}
 	/* Clear the new EOF tail on shrink, or the old EOF tail on growth. */
-	tail = size < disk.size ? size : disk.size;
+	tail = size < disk.size ? (uint32_t)size : disk.size;
 	if (!error && tail % block_size) {
 		error = ext2_map_write(tx, &disk, tail / block_size, 0, &block);
 		if (!error && block) {

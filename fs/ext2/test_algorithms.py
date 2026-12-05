@@ -342,5 +342,62 @@ def main():
     print('Actual C AST algorithms passed; no compiler or kernel build used.')
 
 
+def arithmetic_tests():
+    """Evaluate the actual expressions that previously needed i386 libgcc."""
+    source = Path(__file__).with_name('write.c').read_text(encoding='utf-8')
+    source = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+    source = re.sub(r'^\s*#.*$', '', source, flags=re.M)
+    prefix = 'typedef unsigned int uint32_t; typedef unsigned long long uint64_t; '
+    prefix += 'typedef unsigned short uint16_t; typedef unsigned char uint8_t; '
+    prefix += 'typedef struct inode ext2_inode_t; typedef struct vfs vfs_inode_t; '
+    prefix += 'typedef struct super ext2_superblock_t; typedef struct group ext2_group_desc_t;'
+    tree = c_parser.CParser().parse(prefix + source)
+    functions = {f.decl.name: f for f in tree.ext if isinstance(f, A.FuncDef)}
+    class Expressions(A.NodeVisitor):
+        def __init__(self):
+            self.values = {}
+        def visit_Decl(self, node):
+            if node.init:
+                self.values[node.name] = node.init
+            self.generic_visit(node)
+        def visit_Assignment(self, node):
+            if isinstance(node.lvalue, A.ID):
+                self.values[node.lvalue.name] = node.rvalue
+            self.generic_visit(node)
+    write, resize, reserved = Expressions(), Expressions(), Expressions()
+    write.visit(functions['ext2_write_contents'])
+    resize.visit(functions['ext2_resize_inode'])
+    reserved.visit(functions['reserved_block'])
+    runner = Interpreter(functions, {}, {})
+    for block_size in (1024, 2048, 4096):
+        boundary = [0, 1, block_size - 1, block_size, 0x7fffffff - block_size, 0x7fffffff]
+        for value in boundary:
+            env = {'block_size': block_size, 'offset': value, 'size': value}
+            assert runner.expr(write.values['within'], env) == value % block_size
+            assert runner.expr(resize.values['keep'], env) == (value + block_size - 1) // block_size
+            assert value + block_size - 1 <= 0xffffffff
+            for old in (0, 1, block_size, 0x7fffffff, 0xffffffff):
+                tail = runner.expr(resize.values['tail'], dict(env, disk={'size': old}))
+                assert tail == min(value, old) and tail <= 0x7fffffff
+        for inode_size in (128, 256, 512, 1024, 2048, 4096):
+            if inode_size > block_size:
+                continue
+            count = block_size * 8
+            fs = {'fs': {'inodes_per_group': count, 'inode_size': inode_size,
+                         'block_size': block_size}}
+            result = runner.expr(reserved.values['tables'], {'fs': fs})
+            assert result == (count * inode_size + block_size - 1) // block_size
+            assert count * inode_size + block_size - 1 <= 0xffffffff
+    for shift in (1, 2, 3):
+        for blocks in (0, 1, 0xffffffff, 0xffffffffffffffff):
+            assert blocks >> shift == blocks // (1 << shift)
+    print('i386 arithmetic: offset/resize boundaries, inode-table bounds and sector shifts passed')
+
+
 if __name__ == '__main__':
-    main()
+    import sys
+    if '--arithmetic-only' in sys.argv:
+        arithmetic_tests()
+    else:
+        main()
+        arithmetic_tests()
