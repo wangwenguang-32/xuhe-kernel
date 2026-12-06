@@ -23,5 +23,9 @@ void vga_scroll_up(void);
 void vga_clear(void);
 void vga_putchar(uint8_t c);
 void vga_write(tty_t *tty);
+uint32_t vga_terminal_column(tty_t *terminal);
+void vga_console_init(void);
+uint32_t vga_console_active(void);
+int vga_console_switch(uint32_t index);
 
 #endif

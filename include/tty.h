@@ -6,6 +6,7 @@
 #include <list.h>
 #include <termios.h>
 
+#define TTY_COUNT 6U
 #define TTY_QUEUE_SIZE 1024U
 #define BUF_SIZE TTY_QUEUE_SIZE
 
@@ -22,13 +23,26 @@ typedef struct {
 typedef struct {
 	void (*read)(tty_t *tty);
 	void (*write)(tty_t *tty);
+	uint32_t (*column)(tty_t *tty);
 } tty_operation_t;
 
 struct tty {
+	uint32_t console_index;
 	termios_t termios;
 	tty_operation_t operation;
 	tty_queue_t read;
 	tty_queue_t write;
+	/* Pending canonical input is never exposed to readers before commit. */
+	uint8_t edit[TTY_QUEUE_SIZE];
+	uint8_t echo_width[TTY_QUEUE_SIZE];
+	uint16_t records[TTY_QUEUE_SIZE];
+	uint32_t edit_length;
+	uint32_t record_head, record_tail;
+	uint32_t output_column;
+	uint32_t output_stopped;
+	uint32_t literal_next;
+	uint32_t signal_events;
+	uint32_t dropped_input;
 };
 
 #define IFLAG(tty, f) ((tty)->termios.c_iflag & f)
@@ -168,9 +182,29 @@ extern int32_t dequeue_head(tty_queue_t *queue, int8_t *c);
 
 #define LAST(queue) tty_queue_last(queue)
 
+/* Events for future session/foreground-group delivery, not signal numbers. */
+#define TTY_SIGNAL_INTERRUPT 1U
+#define TTY_SIGNAL_QUIT 2U
+#define TTY_SIGNAL_SUSPEND 4U
+
+/* Kernel buffers only. IO is nonblocking; no progress returns CHAR_ERR_AGAIN.
+ * Canonical read consumes at most one committed record; empty VEOF returns 0.
+ */
+int32_t tty_read(tty_t *terminal, void *buffer, uint32_t count);
+int32_t tty_write(tty_t *terminal, const void *buffer, uint32_t count);
+void tty_flush_output(tty_t *terminal);
+uint32_t tty_take_signals(tty_t *terminal);
+int tty_get_termios(tty_t *terminal, termios_t *attributes);
+/* flush discards pending input; mode changes otherwise require empty input.
+ * Unsupported flags/timers return CHAR_ERR_UNSUPPORTED without changing state.
+ */
+int tty_set_termios(tty_t *terminal, const termios_t *attributes, int flush);
 void tty_init(void);
 int tty_register_device(void);
 void tty_handle_char(tty_t *terminal, int8_t c);
-extern tty_t tty;
+/* Fixed terminals are zero-based internally; tty1 corresponds to index 0. */
+tty_t *tty_get(uint32_t index);
+tty_t *tty_active(void);
+int tty_switch(uint32_t index);
 
 #endif

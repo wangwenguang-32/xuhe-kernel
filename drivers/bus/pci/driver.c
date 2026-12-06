@@ -85,6 +85,14 @@ static int discover_function(PCIAddress *address)
 	device->class_code = class >> 24;
 	device->header_type = PCI_Read8(address, 0x0e);
 	bind_device(device);
+	if (device->class_code == 1) {
+		printf("[pci] storage %u:%u.%u id=%x:%x class=%x:%x:%x driver=%s\n",
+		       device->address.bus, device->address.device,
+		       device->address.function, device->vendor_id,
+		       device->device_id, device->class_code, device->subclass,
+		       device->programming_interface,
+		       device->driver ? device->driver->name : "unbound");
+	}
 	return 0;
 }
 

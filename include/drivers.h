@@ -1,7 +1,7 @@
 #ifndef XUHE_DRIVERS_H
 #define XUHE_DRIVERS_H
 
-/* Register built-in bus drivers, then enumerate and bind PCI devices. */
+/* Initialize/register TTY, then register and discover PCI drivers/devices. */
 int drivers_init(void);
 
 #endif

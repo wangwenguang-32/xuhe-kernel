@@ -2,7 +2,8 @@
 
 Boot order:
 
-    main -> drivers_init -> ahci_register_driver -> pci_register_driver
+    main -> drivers_init -> tty_init -> tty_register_device
+                        -> ahci_register_driver -> pci_register_driver
                         -> pci_init -> discover_function -> bind_device
                                                           -> ahci_probe
                                                           -> register sda

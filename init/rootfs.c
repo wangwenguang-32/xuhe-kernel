@@ -8,6 +8,23 @@
 
 static int ready;
 
+static void print_available_devices(void)
+{
+	uint32_t count = blk_device_count(), i;
+
+	printf("[rootfs] registered block devices: %u\n", count);
+	for (i = 0; i < count; i++) {
+		block_device_t *device = blk_device_get(i);
+
+		if (!device)
+			continue;
+		printf("[rootfs] /dev/%s (%u:%u) %s\n", device->name,
+		       device_id_major(device->device_id),
+		       device_id_minor(device->device_id),
+		       device->parent ? "partition" : "whole disk");
+	}
+}
+
 int rootfs_init(void)
 {
 	block_device_t *disk, *root;
@@ -54,6 +71,7 @@ int rootfs_init(void)
 	}
 	if (!root) {
 		printf("[rootfs] device %s not found\n", path);
+		print_available_devices();
 		return VFS_ERR_NOT_FOUND;
 	}
 	error = ext2_mount("/", root->device_id);

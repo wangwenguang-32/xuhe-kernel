@@ -123,8 +123,7 @@ int multiboot_info_process(unsigned long magic, unsigned long physical)
 	    !direct_map_contains_physical(physical, size))
 		return -1;
 	reserve_boot_memory(physical, physical + size);
-	printf("[boot] Multiboot2 info: physical=0x%x bytes=%u\n", physical,
-	       size);
+	printf("[boot] Multiboot2 info: physical=0x%x bytes=%u\n", physical,size);
 	for (offset = 8; offset <= size - 8;) {
 		struct multiboot_tag *tag = (void *)(base + offset);
 		if (tag->size < 8 || tag->size > size - offset)
@@ -142,12 +141,10 @@ int multiboot_info_process(unsigned long magic, unsigned long physical)
 			    save_command_line((const char *)tag + 8, tag->size - 8))
 				return -1;
 			have_command_line = 1;
-			print_string("[boot] Command line: ", command_line,
-				     sizeof(command_line));
+			print_string("[boot] Command line: ", command_line,sizeof(command_line));
 			break;
 		case MULTIBOOT_TAG_TYPE_BOOT_LOADER_NAME:
-			print_string("[boot] Loader: ", (const char *)tag + 8,
-				     tag->size - 8);
+			print_string("[boot] Loader: ", (const char *)tag + 8,tag->size - 8);
 			break;
 		case MULTIBOOT_TAG_TYPE_MODULE: {
 			struct multiboot_tag_module *module = (void *)tag;
@@ -155,10 +152,8 @@ int multiboot_info_process(unsigned long magic, unsigned long physical)
 			    module->mod_end <= module->mod_start)
 				return -1;
 			reserve_boot_memory(module->mod_start, module->mod_end);
-			printf("[boot] Module: 0x%x..0x%x\n", module->mod_start,
-			       module->mod_end);
-			print_string("       name: ", module->cmdline,
-				     tag->size - sizeof(*module));
+			printf("[boot] Module: 0x%x..0x%x\n", module->mod_start,module->mod_end);
+			print_string("       name: ", module->cmdline,tag->size - sizeof(*module));
 			modules++;
 			break;
 		}
@@ -175,21 +170,17 @@ int multiboot_info_process(unsigned long magic, unsigned long physical)
 			uint32_t position;
 			if (tag->size < sizeof(*map) ||
 			    map->entry_size < sizeof(multiboot_memory_map_t) ||
-			    (tag->size - sizeof(*map)) % map->entry_size ||
-			    regions)
+			    (tag->size - sizeof(*map)) % map->entry_size ||regions)
 				return -1;
 			printf("[boot] Physical memory map (base, length, type):\n");
-			for (position = sizeof(*map); position < tag->size;
-			     position += map->entry_size) {
+			for (position = sizeof(*map); position < tag->size;position += map->entry_size) {
 				multiboot_memory_map_t *entry =
 					(void *)((uint8_t *)map + position);
 				printf("  ");
 				print_hex64(entry->addr);
 				printf(" + ");
 				print_hex64(entry->len);
-				printf(" %s (%u)\n",
-				       addr_range_type_str(entry->type),
-				       entry->type);
+				printf(" %s (%u)\n",addr_range_type_str(entry->type),entry->type);
 				regions++;
 			}
 			setup_mmap(map);

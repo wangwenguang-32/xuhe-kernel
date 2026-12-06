@@ -2,7 +2,6 @@
 #include <printf.h>
 #include <apic.h>
 #include <keyboard.h>
-#include <tty.h>
 #include <memory.h>
 #include <multiboot2.h>
 #include <direct_map.h>
@@ -64,11 +63,8 @@ void main(uint32_t magic, uint32_t boot_info_physical)
 	printf("[memory] Direct map: 0x%x..0x%x\n", (uint32_t)DIRECT_MAP_START,
 	       (uint32_t)DIRECT_MAP_END);
 	printf("[memory] Slab heap ready (pages allocated on demand).\n");
-	tty_init();
-	if (tty_register_device())
-		boot_failure("TTY character device registration");
 	if (drivers_init())
-		boot_failure("PCI device discovery");
+		boot_failure("device driver initialization");
 	if (rootfs_init())
 		boot_failure("Ext2 root filesystem initialization");
 	if (ext2_selftest_boot())

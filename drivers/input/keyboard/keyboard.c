@@ -212,6 +212,18 @@ static void keyboard_process_scan_code(uint8_t scan_code)
 		return;
 	}
 
+	if (!extended_scan && (keyboard_state & STATE_ALT) &&
+	    scan_code >= KEY_F1 && scan_code < KEY_F1 + TTY_COUNT) {
+		tty_switch(scan_code - KEY_F1);
+		extended_scan = 0;
+		return;
+	}
+	/* Unsupported E0 navigation keys are not keypad character input. */
+	if (extended_scan) {
+		extended_scan = 0;
+		return;
+	}
+
 	/* Convert scan code to character */
 	if (scan_code < 128) {
 		uint8_t shift = (keyboard_state & STATE_SHIFT) ? 1 : 0;
@@ -234,7 +246,7 @@ static void keyboard_process_scan_code(uint8_t scan_code)
 				ch = 0x09;
 				break;
 			case KEY_BACKSPACE:
-				ch = 0x08;
+				ch = 0x7f;
 				break;
 			case KEY_ESC:
 				ch = 0x1B; /* ESC character */
@@ -242,32 +254,22 @@ static void keyboard_process_scan_code(uint8_t scan_code)
 			}
 		}
 
-		/* Add character to buffer if valid */
-		if (ch != 0) {
-			if (ch >= 97 && ch <= 122 && (shift ^ caps)) {
-				ch -= 32;
+		/* Convert all ASCII Ctrl combinations, including a quoted NUL. */
+		if (ch) {
+			if (ch >= 'a' && ch <= 'z' && (shift ^ caps))
+				ch -= 'a' - 'A';
+			if (ctrl) {
+				if (ch >= 'a' && ch <= 'z')
+					ch -= 'a' - 'A';
+				if (ch >= '@' && ch <= '_')
+					ch &= 0x1f;
+				else if (ch == '?')
+					ch = 127;
+				else if (ch == ' ')
+					ch = 0;
 			}
-			if (ch >= 97 && ch <= 122 && ctrl) {
-				switch (ch) {
-				case 'f':
-					ch = '\f';
-					break;
-
-				case 'c':
-					ch = 3;
-					break;
-
-				case 'u':
-					ch = 21;
-					break;
-
-				case 'w':
-					ch = 23;
-					break;
-				}
-			}
+			tty_handle_char(tty_active(), ch);
 		}
-		tty_handle_char(&tty, ch);
 	}
 
 	extended_scan = 0;
