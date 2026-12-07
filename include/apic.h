@@ -73,12 +73,12 @@ extern "C" {
  * ISA routes start masked. MADT overrides and x2APIC are not supported.
  */
 int apic_init(uint8_t spurious_vector, uint8_t ext_irq_vector_base);
-/* Boot defaults are defined in apic.c. */
+/* Boot defaults are defined in arch/apic/init.c. */
 int apic_init_default(void);
 int apic_is_ready(void);
 int cpu_has_apic(void);
 
-/* MMIO mappings are private to apic.c; no identity mapping is required. */
+/* MMIO mappings are private to the implementation; no identity map needed. */
 uint32_t lapic_read(uint32_t reg);
 void lapic_write(uint32_t reg, uint32_t value);
 uint32_t ioapic_read(uint8_t reg);
@@ -98,7 +98,7 @@ int ioapic_configure_irq(uint32_t irq, uint8_t vector, int level_triggered,
 
 int lapic_timer_init_periodic(uint8_t vector, uint32_t initial_count,
 			      uint32_t divisor);
-/* Boot defaults are defined in apic_timer.c. */
+/* Boot defaults are defined in lapic_timer.c. */
 int lapic_timer_init_default(void);
 void lapic_timer_stop(void);
 uint32_t lapic_timer_current_count(void);

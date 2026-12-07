@@ -1,0 +1,8 @@
+--target=i386-unknown-none-elf
+-std=gnu99
+-ffreestanding
+-fno-builtin
+-fno-stack-protector
+-nostdinc
+-Iinclude
+-Imm

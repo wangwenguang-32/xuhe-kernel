@@ -1,7 +1,6 @@
 #include <apic.h>
 #include <mm_lock.h>
 #include <rtc.h>
-#include <process.h>
 #include <scheduler.h>
 
 /* Keep the timer vector consistent with the timer entry installed in IDT. */
@@ -154,10 +153,5 @@ void timer_interrupt_handler(void)
 {
 	/* Acknowledge before schedule() can switch away from this stack. */
 	lapic_eoi();
-	if (!current || current->state != TASK_RUNNING)
-		return;
-	if (current->time_slice)
-		current->time_slice--;
-	if (!current->time_slice)
-		schedule();
+	scheduler_tick();
 }

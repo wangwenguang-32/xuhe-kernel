@@ -1,8 +1,21 @@
 # APIC 初始化与使用
 
-`apic.c` 管理本地 xAPIC 和一个位于默认物理地址的 IOAPIC。
-`apic_timer.c` 管理本地 APIC 定时器。当前面向单核 PC/QEMU，尚未解析 MADT
-中的多个 IOAPIC、GSI 基址、ISA 中断覆盖、NMI 或处理器拓扑。
+The APIC implementation stays in arch/apic and targets UP xAPIC with one
+IOAPIC at the default physical address. MADT overrides, multiple IOAPICs,
+processor topology, NMI routing and x2APIC remain unsupported.
+
+| File | Responsibility |
+| --- | --- |
+| init.c | Boot defaults, vector validation, PIC shutdown, init/rollback |
+| lapic.c | CPU/MSR access, LAPIC MMIO, LVT setup/masks and EOI |
+| ioapic.c | Indirect registers, input routes and mask updates |
+| lapic_timer.c | Timer setup/stop/calibration and IRQ-to-scheduler handoff |
+| apic_internal.h | Private shared controller state and coordination helpers |
+
+Public interfaces remain in include/apic.h. The controller state becomes ready
+only after initialization succeeds; repeated initialization and failure cleanup
+retain their previous behavior. The timer assembly entry and public handler
+name remain unchanged.
 
 ## 初始化
 
@@ -13,7 +26,7 @@ if (apic_init_default())
 	boot_failure("APIC initialization");
 ```
 
-启动默认值分别在 `apic.c` 和 `apic_timer.c` 顶部通过宏定义：
+启动默认值分别在 `init.c` 和 `lapic_timer.c` 顶部通过宏定义：
 
 - APIC：伪中断向量 0xff，外部 IRQ 向量基址 0x20。
 - 定时器：向量 0x20，初始计数 0x10000，分频 128。
@@ -69,3 +82,20 @@ IOAPIC 的寄存器选择与窗口访问，以及路由的读改写，使用单�
 
 - [Intel 软件开发者手册，Volume 3A，APIC 章节](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-3a-part-1-manual.pdf)
 - [Intel Simics IOAPIC 寄存器说明](https://intel.github.io/simics/docs/rm-base/rm-class-io-apic.html)
+
+## Scheduler boundary and verification
+
+The timer handler sends lapic_eoi() before calling scheduler_tick(), because
+that call may switch to another task. Scheduler tick policy now belongs to
+kernel/sched/scheduler.c: it checks the running task, decrements its time slice
+and invokes schedule() at expiry. It preserves the caller's interrupt state.
+The APIC timer file no longer reads task fields or owns scheduling policy.
+
+    python arch/apic/test_apic.py
+
+The test interprets the actual init/LAPIC/IOAPIC/timer and scheduler_tick C
+functions with simulated CPU/MSR/MMIO/IRQ operations. It covers invalid vectors,
+init failures/rollback, PIC/route setup, masks, timer divisors/stop, task states,
+and EOI ordering before scheduling. It does not exercise physical hardware,
+real context switching or calibration timing. clangd parsing of all five
+changed C files also completed without errors. No kernel build was performed.

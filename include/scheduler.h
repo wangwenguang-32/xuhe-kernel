@@ -27,6 +27,8 @@
 			     "popl %eax\n\t")
 
 void schedule(void);
+/* Account one timer tick and schedule when the current slice expires. */
+void scheduler_tick(void);
 void swtch(task_context_t **old_context, task_context_t **new_context);
 
 #endif

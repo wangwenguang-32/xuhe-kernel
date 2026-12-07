@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'fs/vfs'))
 from test_devices import DeviceRunner, Pointer, Ref, unwrap, clean
 from test_rootfs import text
+from test_highmem import definitions as mapping_definitions
 from pycparser import c_ast as A, c_parser
 
 
@@ -50,8 +51,9 @@ class Runner(DeviceRunner):
 
 
 def fixture():
-    state = dict(VMALLOC_START=0xf8000000, VMALLOC_END=0xfbffffff,
-                 IOREMAP_START=0xfc000000, IOREMAP_END=0xfeffffff,
+    layout = mapping_definitions()
+    state = dict(VMALLOC_START=layout['VMALLOC_START'], VMALLOC_END=layout['VMALLOC_END'],
+                 IOREMAP_START=layout['IOREMAP_START'], IOREMAP_END=layout['IOREMAP_END'],
                  VAREA_RAM=1, VAREA_IO=2, PAGE_PRESENT=1, PAGE_WRITE=2,
                  GFP_KERNEL=0, KERNEL_VIRT_BASE=0xc0000000,
                  virtual_areas_ready=0, areas=0, virtual_area_cache={}, tables={})
@@ -115,7 +117,7 @@ def init_tests():
         assert directory['entries'][992] == existing
         if mode == 'normal':
             assert result == 0 and state['virtual_areas_ready']
-            assert len(control['pages']) == 27 and not control['live']
+            assert len(control['pages']) == ((state['IOREMAP_END'] >> 22) + 1 - (state['VMALLOC_START'] >> 22)) - 1 and not control['live']
             assert all(not any(state['tables'][p].values) for p in control['pages'])
             calls = control['cache_calls'], control['page_calls']
             assert runner.call('virtual_area_init', []) == 0
@@ -123,7 +125,7 @@ def init_tests():
         else:
             assert result == -1 and not state['virtual_areas_ready']
             assert not control['pages'] and not control['live']
-            assert not any(directory['entries'].values[993:1020])
+            assert not any(directory['entries'].values[993:(state['IOREMAP_END'] >> 22) + 1])
             control.update(page_fail=0, cache_fail=False)
             state['_pdt'] = directory
             assert runner.call('virtual_area_init', []) == 0
@@ -170,7 +172,7 @@ def area_tests():
     whole = reserve(0x4000000)
     calls = control['alloc_calls']
     assert reserve(4096) == 0 and calls == control['alloc_calls']
-    whole_io = reserve(0x3000000, 2)
+    whole_io = reserve(state['IOREMAP_END'] - state['IOREMAP_START'] + 1, 2)
     calls = control['alloc_calls']
     assert reserve(4096, 2) == 0 and calls == control['alloc_calls']
     release(whole); release(whole_io)

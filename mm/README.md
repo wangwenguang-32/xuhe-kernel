@@ -108,3 +108,30 @@ simulated slab, page and mapping backends. It checks 300 live records, gap reuse
 metadata/address exhaustion, offset lookup, release, shared-table preservation,
 initialization failure/retry and caller rollback. It does not validate the slab
 allocator itself or replace QEMU testing.
+
+## Persistent high-memory mappings (PKMAP)
+
+highmem.c replaces the former FIXMAP temporary mapping stack with a 48 MiB
+PKMAP window (0xfd000000..0xffffffff). Its twelve static, shared page tables are
+installed before process directories are created. There is no FIXMAP address
+region or nested temporary mapping API in this kernel now.
+
+12288 global slots support stable high-page addresses, repeated acquisition,
+arbitrary release order and scheduling while a reference is held. A hash
+index and free list avoid scanning the complete pool on each operation. IRQ
+exclusion protects only metadata/PTE updates, not the mapping's whole lifetime.
+Each occupied high slot pins one physical page; the last unmap clears its PTE,
+invalidates the current translation, releases the slot and drops that pin.
+
+Low-page calls still use the direct map. Full pools return NULL for new pages,
+while already-mapped pages remain reusable. There is no implicit waiting,
+reclaim, SMP shootdown or NMI support. All successful mapping acquisitions must
+be balanced, and callers synchronize concurrent access to mapped data.
+
+    python mm/test_highmem.py
+
+This interprets the actual C implementation with simulated IRQ, page-reference
+and TLB backends. It checks all 12288 slots/twelve tables, duplicate maps, arbitrary
+unmap order, pin lifetime, hash collisions, invalid inputs, overflow, full-pool
+failure and reuse, interrupt-state restoration, init validation and retry.
+It does not execute a real context switch, build the kernel or run QEMU.

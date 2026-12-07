@@ -59,3 +59,17 @@ void schedule(void)
 	/* Runs when this task is selected again, on its own saved stack. */
 	mm_irq_restore(flags);
 }
+
+/* Hardware-independent tick policy; callers need not manage IRQ exclusion. */
+void scheduler_tick(void)
+{
+	uint32_t flags = mm_irq_save();
+
+	if (current && current->state == TASK_RUNNING) {
+		if (current->time_slice)
+			current->time_slice--;
+		if (!current->time_slice)
+			schedule();
+	}
+	mm_irq_restore(flags);
+}

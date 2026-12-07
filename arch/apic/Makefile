@@ -1,1 +1,1 @@
-obj-y += apic.o apic_timer.o
+obj-y += init.o lapic.o ioapic.o lapic_timer.o

@@ -6,17 +6,9 @@
     },
     "workbench.editor.enablePreview": false,
     "clangd.arguments": [
-        "--background-index",
         "--header-insertion=never"
     ],
-    "clangd.fallbackFlags": [
-        "--target=i386-unknown-none-elf",
-        "-std=gnu99",
-        "-ffreestanding",
-        "-nostdinc",
-        "-IC:\\Users\\wwg\\Documents\\MyOS\\include",
-        "-IC:\\Users\\wwg\\Documents\\MyOS\\mm"
-    ],
+    "clangd.path": "C:\\Program Files\\LLVM\\bin\\clangd.exe",
     "editor.gotoLocation.multipleDefinitions": "peek",
     "editor.gotoLocation.multipleReferences": "peek",
     "[c]": {

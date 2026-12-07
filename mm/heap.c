@@ -30,8 +30,7 @@ int _init_kmalloc(void)
 	if (heap_ready)
 		return 0;
 	for (i = 0; i < CLASS_COUNT; i++) {
-		if (kmem_cache_init(&caches[i], class_names[i], class_sizes[i],
-				    8)) {
+		if (kmem_cache_init(&caches[i], class_names[i], class_sizes[i],8)) {
 			while (i)
 				kmem_cache_destroy(&caches[--i]);
 			return -1;
