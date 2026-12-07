@@ -7,7 +7,10 @@ struct virtual_area {
 	uint32_t start, size, offset, kind;
 	struct virtual_area *next;
 };
-/* Caller holds mm_irq_save protection while accessing records. */
+/* Slab-backed records; reserve returns NULL on metadata/address exhaustion.
+ * Caller holds mm_irq_save protection while accessing records. Release only
+ * after unmapping/freeing backing resources; the record is invalid afterwards.
+ */
 struct virtual_area *virtual_area_reserve(uint32_t size, uint32_t kind);
 struct virtual_area *virtual_area_find(uint32_t address, uint32_t kind);
 void virtual_area_release(struct virtual_area *area);

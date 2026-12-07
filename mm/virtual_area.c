@@ -2,27 +2,20 @@
 #include <kernel.h>
 #include <paging.h>
 #include <physical_memory.h>
+#include <slab.h>
 
-#define MAX_VIRTUAL_AREAS 256U
-static struct virtual_area records[MAX_VIRTUAL_AREAS];
+static struct kmem_cache virtual_area_cache;
 static struct virtual_area *areas;
 static int virtual_areas_ready;
 
 struct virtual_area *virtual_area_reserve(uint32_t size, uint32_t kind)
 {
-	uint32_t i, start = kind == VAREA_RAM ? VMALLOC_START : IOREMAP_START;
+	uint32_t start = kind == VAREA_RAM ? VMALLOC_START : IOREMAP_START;
 	uint32_t limit = kind == VAREA_RAM ? VMALLOC_END + 1 : IOREMAP_END + 1;
-	struct virtual_area **link = &areas, *record = 0;
+	struct virtual_area **link = &areas, *record;
 	if (!virtual_areas_ready || (kind != VAREA_RAM && kind != VAREA_IO))
 		return 0;
 	if (!size || size > limit - start || (size & 4095U))
-		return 0;
-	for (i = 0; i < MAX_VIRTUAL_AREAS; i++)
-		if (!records[i].size) {
-			record = &records[i];
-			break;
-		}
-	if (!record)
 		return 0;
 	while (*link) {
 		struct virtual_area *next = *link;
@@ -35,6 +28,10 @@ struct virtual_area *virtual_area_reserve(uint32_t size, uint32_t kind)
 		link = &next->next;
 	}
 	if (start > limit || size > limit - start)
+		return 0;
+	/* Allocate metadata only after finding a usable address interval. */
+	record = kmem_cache_alloc(&virtual_area_cache);
+	if (!record)
 		return 0;
 	record->start = start;
 	record->size = size;
@@ -61,8 +58,7 @@ void virtual_area_release(struct virtual_area *area)
 		link = &(*link)->next;
 	if (*link) {
 		*link = area->next;
-		area->size = 0;
-		area->next = 0;
+		(void)kmem_cache_free(&virtual_area_cache, area);
 	}
 }
 
@@ -81,20 +77,26 @@ int virtual_area_init(void)
 		if (_pdt->entries[index] & PAGE_PRESENT)
 			continue;
 		physical = alloc_page(GFP_KERNEL);
-		if (!physical) {
-			while (count) {
-				uint32_t slot = created[--count];
-				free_page(_pdt->entries[slot] & ~4095U);
-				_pdt->entries[slot] = 0;
-			}
-			return -1;
-		}
+		if (!physical)
+			goto failed;
 		uint32_t *table = (void *)(physical + KERNEL_VIRT_BASE);
 		for (uint32_t i = 0; i < 1024; i++)
 			table[i] = 0;
 		_pdt->entries[index] = physical | PAGE_PRESENT | PAGE_WRITE;
 		created[count++] = index;
 	}
+	/* Cache init allocates no pages and does not depend on kmalloc. */
+	if (kmem_cache_init(&virtual_area_cache, "virtual_area",sizeof(struct virtual_area), 8))
+		goto failed;
 	virtual_areas_ready = 1;
 	return 0;
+
+failed:
+	while (count) {
+		uint32_t slot = created[--count];
+
+		free_page(_pdt->entries[slot] & ~4095U);
+		_pdt->entries[slot] = 0;
+	}
+	return -1;
 }

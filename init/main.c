@@ -39,10 +39,8 @@ void main(uint32_t magic, uint32_t boot_info_physical)
 	/* Pass the physical resource address; the parser uses its high alias. */
 	if (multiboot_info_process(magic, boot_info_physical))
 		boot_failure("malformed or missing boot memory information");
-	int result = init_memory();
-	if (result) {
-		printf("Memory initialization error: %d\n", result);
-		boot_failure("memory initialization");
+	if (init_memory()) {
+		boot_failure("memory initialization error");
 	}
 	physical_memory_stats_t stats;
 	physical_memory_get_stats(&stats);
