@@ -78,28 +78,6 @@ int vfs_lookup_path(const char *path, vfs_inode_t **result)
 			  result, 0);
 }
 
-int vfs_open_by_inode(const struct vfs_mount *mount, const char *path,
-		      uint32_t flags, vfs_file_t *file)
-{
-	vfs_inode_t *inode, *directory;
-	char name[VFS_PATH_MAX];
-	int error = walk_inode(mount, path, 1, &directory, name);
-
-	if (error)
-		return error;
-	if (!directory->operations || !directory->operations->lookup)
-		return VFS_ERR_UNSUPPORTED;
-	error = directory->operations->lookup(directory, name, &inode);
-	if (error == VFS_ERR_NOT_FOUND && (flags & VFS_CREATE)) {
-		if (!directory->operations->create)
-			return VFS_ERR_UNSUPPORTED;
-		error = directory->operations->create(directory, name, &inode);
-	}
-	if (error)
-		return error;
-	return mount->ops->open_inode(inode, flags, file);
-}
-
 enum namespace_operation {
 	NAMESPACE_MKDIR,
 	NAMESPACE_UNLINK,

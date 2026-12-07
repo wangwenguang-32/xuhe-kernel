@@ -56,11 +56,16 @@ struct vfs_inode {
 	uint32_t references;
 	uint32_t links;
 	const struct vfs_inode_operations *operations;
-	device_id_t device_id;
+	/* Represented device, not the filesystem containing this inode. */
+	device_id_t i_rdev;
 	void *private_data;
 	void (*evict)(vfs_inode_t *inode);
 };
 typedef struct {
+	/* Required: owns normalized mount-relative lookup/create and preparation.
+	 * VFS preinitializes file flags/position/operations. On success set inode
+	 * (borrowed until VFS takes a reference) and any per-open state.
+	 */
 	int (*open)(void *context, const char *path, uint32_t flags,
 		    vfs_file_t *file);
 	int32_t (*read)(vfs_file_t *, void *, uint32_t);
@@ -69,13 +74,13 @@ typedef struct {
 	int (*sync)(void *context);
 	void (*close)(vfs_file_t *);
 	vfs_inode_t *(*root)(void *context);
-	int (*open_inode)(vfs_inode_t *, uint32_t, vfs_file_t *);
 	int (*truncate)(vfs_inode_t *, uint64_t);
 } vfs_operations_t;
 struct vfs_file {
 	vfs_inode_t *inode;
 	uint32_t flags;
 	uint64_t position;
+	/* Per-open state; device handles cache their registered device here. */
 	void *private_data;
 	const vfs_operations_t *operations;
 	uint32_t active;

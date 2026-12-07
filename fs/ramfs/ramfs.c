@@ -171,6 +171,50 @@ static int open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file)
 	return 0;
 }
 
+/* Resolve this filesystem's relative path before preparing the handle. */
+static int open_file(void *context, const char *path, uint32_t flags,
+		     vfs_file_t *file)
+{
+	vfs_inode_t *directory, *inode;
+	char name[VFS_PATH_MAX];
+	uint32_t length;
+	int error;
+
+	if (!path || *path != '/' || !file)
+		return VFS_ERR_INVALID;
+	directory = root_inode(context);
+	if (!directory)
+		return VFS_ERR_INVALID;
+	while (*path == '/')
+		path++;
+	if (!*path)
+		return VFS_ERR_BUSY;
+	for (;;) {
+		length = 0;
+		while (*path && *path != '/') {
+			if (length == VFS_PATH_MAX - 1)
+				return VFS_ERR_INVALID;
+			name[length++] = *path++;
+		}
+		name[length] = 0;
+		while (*path == '/')
+			path++;
+		if (directory->type != VFS_INODE_DIRECTORY)
+			return VFS_ERR_NOT_DIRECTORY;
+		error = lookup(directory, name, &inode);
+		if (!*path) {
+			if (error == VFS_ERR_NOT_FOUND && (flags & VFS_CREATE))
+				error = create_file(directory, name, &inode);
+			if (error)
+				return error;
+			return open_inode(inode, flags, file);
+		}
+		if (error)
+			return error;
+		directory = inode;
+	}
+}
+
 static int32_t read_file(vfs_file_t *file, void *buffer, uint32_t size)
 {
 	struct ram_node *node = file->inode->private_data;
@@ -220,5 +264,5 @@ const vfs_operations_t ramfs_operations = {
 	.read = read_file,
 	.write = write_file,
 	.root = root_inode,
-	.open_inode = open_inode,
+	.open = open_file,
 };

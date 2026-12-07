@@ -104,7 +104,7 @@ int vfs_mount(const char *path, const vfs_operations_t *ops, void *context)
 {
 	char normalized[VFS_PATH_MAX];
 	int length = vfs_normalize_path(path, normalized);
-	if (length < 0 || !ops || (!ops->open && !(ops->root && ops->open_inode)))
+	if (length < 0 || !ops || !ops->open)
 		return VFS_ERR_INVALID;
 	if (mount_count == MOUNTS)
 		return VFS_ERR_NO_SPACE;
@@ -149,10 +149,8 @@ int vfs_open(const char *path, uint32_t flags, vfs_file_t **result)
 	int error;
 	const char *relative = vfs_mount_relative(&mounts[mount], normalized);
 
-	if (file->operations->root)
-		error = vfs_open_by_inode(&mounts[mount], relative, flags, file);
-	else
-		error = file->operations->open(mounts[mount].context,relative, flags, file);
+	error = file->operations->open(mounts[mount].context, relative,
+				       flags, file);
 	if (error) {
 		*file = (vfs_file_t){0};
 		return error;
@@ -208,7 +206,8 @@ int vfs_truncate(vfs_file_t *file, uint64_t size)
 		return VFS_ERR_INVALID;
 	if (!(file->flags & VFS_WRITE))
 		return VFS_ERR_ACCESS;
-	if (!file->operations->truncate)
+	if (file->inode->type != VFS_INODE_REGULAR ||
+	    !file->operations->truncate)
 		return VFS_ERR_UNSUPPORTED;
 	return file->operations->truncate(file->inode, size);
 }

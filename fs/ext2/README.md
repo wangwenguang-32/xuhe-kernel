@@ -24,7 +24,8 @@ There is no claim of complete Ext2 feature coverage.
 
 - ext2.c: superblock/mount validation, data reads, directory scanning and
   legacy public API adapters.
-- inode.c: disk inode decoding, shared VFS inode cache, inode/file callbacks.
+- inode.c: disk inode decoding, shared VFS inode cache, filesystem-owned
+  path open/lookup/create preparation and inode/file callbacks.
 - write.c: staged block transactions, bitmap management, block trees,
   file writes, resize and sync.
 - directory.c: directory-record encoding, insertion, removal and node creation.

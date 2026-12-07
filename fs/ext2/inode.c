@@ -236,6 +236,50 @@ static int open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file)
 	return 0;
 }
 
+/* Resolve this filesystem's relative path before preparing the handle. */
+static int open_file(void *context, const char *path, uint32_t flags,
+		     vfs_file_t *file)
+{
+	vfs_inode_t *directory, *inode;
+	char name[VFS_PATH_MAX];
+	uint32_t length;
+	int error;
+
+	if (!path || *path != '/' || !file)
+		return VFS_ERR_INVALID;
+	directory = root_inode(context);
+	if (!directory)
+		return VFS_ERR_INVALID;
+	while (*path == '/')
+		path++;
+	if (!*path)
+		return VFS_ERR_BUSY;
+	for (;;) {
+		length = 0;
+		while (*path && *path != '/') {
+			if (length == VFS_PATH_MAX - 1)
+				return VFS_ERR_INVALID;
+			name[length++] = *path++;
+		}
+		name[length] = 0;
+		while (*path == '/')
+			path++;
+		if (directory->type != VFS_INODE_DIRECTORY)
+			return VFS_ERR_NOT_DIRECTORY;
+		error = lookup_inode(directory, name, &inode);
+		if (!*path) {
+			if (error == VFS_ERR_NOT_FOUND && (flags & VFS_CREATE))
+				error = create_file(directory, name, &inode);
+			if (error)
+				return error;
+			return open_inode(inode, flags, file);
+		}
+		if (error)
+			return error;
+		directory = inode;
+	}
+}
+
 int ext2_read_inode_contents(vfs_inode_t *inode, uint64_t offset,
 			     void *buffer, uint32_t size)
 {
@@ -295,7 +339,7 @@ int ext2_refresh_inode(struct ext2_instance *fs, uint32_t number)
 
 const vfs_operations_t ext2_operations = {
 	.root = root_inode,
-	.open_inode = open_inode,
+	.open = open_file,
 	.read = read_open,
 	.write = write_open,
 	.sync = ext2_sync_instance,
