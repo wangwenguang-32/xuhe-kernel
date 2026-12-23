@@ -136,7 +136,7 @@ def main():
             return 0xabcd
         return operation
     low = PCIInterpreter(parse(ROOT / 'drivers/bus/pci/pci.c'),
-        {'mm_irq_save': lambda: 0x200, 'mm_irq_restore': lambda _: None,
+        {'local_irq_save': lambda: 0x200, 'local_irq_restore': lambda _: None,
          **{name: io(name) for name in ('outl', 'outw', 'outb', 'inl', 'inw', 'inb')}},
         {'PCI_ADDR': 0xcf8, 'PCI_DATA': 0xcfc})
     addr = {'bus': 0, 'device': 31, 'function': 2}

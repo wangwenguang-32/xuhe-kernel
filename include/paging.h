@@ -2,6 +2,7 @@
 #define XUHE_PAGING_H
 
 #include <stdint.h>
+#define PAGE_SHIFT 12U
 #define PAGE_SIZE 4096		// 页大小：4096字节
 #define PAGE_DIR_ENTRIES 1024	// 页目录项数
 #define PAGE_TABLE_ENTRIES 1024 // 页表项数
@@ -37,9 +38,13 @@ typedef struct {
 	uint32_t offset : 12;		// 页内偏移 (12位)
 } virtual_addr_t;
 
-extern page_directory_t *_pdt;
+/* Global kernel page directory, accessed through its kernel virtual address.
+ * This pointer does not track the active process; CR3 selects the active PGD. */
+extern page_directory_t *kernel_page_directory;
 
 void parse_virtual_address(uint32_t virtual_addr, virtual_addr_t *va);
+/* Raw mapping helpers do not own target RAM references. Process mappings
+ * must use user_vm.h to track ownership, permissions and COW. */
 int map_virtual_to_physical(page_directory_t *pdt, uint32_t virtual_addr,
 			    uint32_t physical_addr, uint32_t flags);
 int translate_virtual_to_physical(page_directory_t *pdt, uint32_t virtual_addr,
@@ -48,12 +53,8 @@ int unmap_virtual_address(page_directory_t *pdt, uint32_t virtual_addr);
 int map_virtual_range_to_physical(page_directory_t *pdt, uint32_t virtual_addr,
 				  uint32_t physical_addr, uint32_t page_count,
 				  uint32_t flags);
-int set_virtual_range_readonly(page_directory_t *pdt, uint32_t start_vaddr,
-			       uint32_t size);
-int copy_page_directory_range(page_directory_t *dst, page_directory_t *src,
-			      uint32_t start_vaddr, uint32_t size);
 
-int _init_paging(void);
+int paging_init(void);
 int unmap_virtual_address_range(page_directory_t *pdt, uint32_t address,
 				uint32_t count);
 

@@ -1,6 +1,6 @@
 #include "apic_internal.h"
 #include <io_mapping.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 
 #define APIC_SVR_ENABLE (1U << 8)
 
@@ -97,10 +97,10 @@ static int lapic_set_mask(uint32_t reg, int masked)
 
 	if (!apic_state.ready || !valid_lvt(reg))
 		return -1;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	value = lapic_read(reg);
 	if (!masked && !apic_vector_valid(value & 0xffU)) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return -1;
 	}
 	if (masked)
@@ -108,7 +108,7 @@ static int lapic_set_mask(uint32_t reg, int masked)
 	else
 		value &= ~LAPIC_LVT_MASKED;
 	lapic_write(reg, value);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 

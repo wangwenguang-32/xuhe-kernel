@@ -63,7 +63,7 @@ def build_core(video=None, initialize=True):
         return columns[terminal['console_index']]
     state.update({'initialized': 0, 'terminals': terminals,
                   'vga_write': drain, 'vga_terminal_column': column})
-    stubs = {'vga_terminal_column': column, 'mm_irq_save': lambda: 0, 'mm_irq_restore': lambda _: None,
+    stubs = {'vga_terminal_column': column, 'local_irq_save': lambda: 0, 'local_irq_restore': lambda _: None,
              'NEXT': lambda i: (i + 1) % size,
              'PREVIOUS': lambda i: (i + size - 1) % size,
              'NEXT_RECORD': lambda i: (i + 1) % size,

@@ -18,7 +18,7 @@
 #include <multiboot2.h>
 #include <boot_info.h>
 #include <printf.h>
-#include <physical_memory.h>
+#include <bootmem.h>
 #include <direct_map.h>
 
 static char command_line[BOOT_COMMAND_LINE_MAX];

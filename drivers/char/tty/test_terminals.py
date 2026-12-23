@@ -111,7 +111,7 @@ def screen_tests():
             return 1
         out.put(queue['pending'].pop(0))
         return 0
-    io = {'mm_irq_save': lambda: 0, 'mm_irq_restore': lambda _: None,
+    io = {'local_irq_save': lambda: 0, 'local_irq_restore': lambda _: None,
           'cursor_set_pos': lambda *_: None, 'cursor_enable': lambda: None,
           'dequeue_head': dequeue}
     runner = Runner(actual, io, state)
@@ -164,7 +164,7 @@ def device_tests(video, screens):
     state = {'TTY_COUNT': 6, 'devices': devices, 'names': Objects([Pointer([0] * 5, bits=8) for _ in range(6)]),
              'active_device': alias, 'operations': {}, 'CHAR_ERR_NO_DEVICE': -2,
              'CHAR_ERR_UNSUPPORTED': -3, 'CHAR_ERR_AGAIN': -4}
-    io = {'mm_irq_save': lambda: 0, 'mm_irq_restore': lambda _: None,
+    io = {'local_irq_save': lambda: 0, 'local_irq_restore': lambda _: None,
           'tty_get': lambda i: terminals[i], 'tty_active': lambda: terminals[video.constants['active_console']],
           'char_register': register,
           'tty_read': lambda tty, buf, count: core.call('tty_read', [unwrap(tty), buf, count]),

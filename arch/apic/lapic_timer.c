@@ -1,5 +1,5 @@
 #include <apic.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 #include <rtc.h>
 #include <scheduler.h>
 
@@ -59,14 +59,14 @@ int lapic_timer_init_periodic(uint8_t vector, uint32_t initial_count,
 	    vector == 0x80 || vector == (lapic_read(LAPIC_SVR) & 0xffU) ||
 	    lapic_timer_divisor_encode(divisor, &encoded))
 		return -1;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	/* Stop the previous counter before replacing its vector and divisor. */
 	lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED | vector);
 	lapic_write(LAPIC_TIMER_INIT_CNT, 0);
 	lapic_write(LAPIC_TIMER_DIV_CFG, encoded);
 	lapic_write(LAPIC_LVT_TIMER, vector | LAPIC_TIMER_PERIODIC);
 	lapic_write(LAPIC_TIMER_INIT_CNT, initial_count);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 
@@ -76,11 +76,11 @@ void lapic_timer_stop(void)
 
 	if (!apic_is_ready())
 		return;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	lapic_write(LAPIC_LVT_TIMER,
 		    lapic_read(LAPIC_LVT_TIMER) | LAPIC_LVT_MASKED);
 	lapic_write(LAPIC_TIMER_INIT_CNT, 0);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 uint32_t lapic_timer_current_count(void)
@@ -118,10 +118,10 @@ uint32_t lapic_timer_calibrate_frequency(uint32_t divisor)
 
 	if (!apic_is_ready() || lapic_timer_divisor_encode(divisor, &encoded))
 		return 0;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	/* Do not disrupt an active scheduler timer. */
 	if (lapic_read(LAPIC_TIMER_INIT_CNT)) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return 0;
 	}
 	old_lvt = lapic_read(LAPIC_LVT_TIMER);
@@ -145,7 +145,7 @@ out:
 	lapic_write(LAPIC_TIMER_INIT_CNT, 0);
 	lapic_write(LAPIC_TIMER_DIV_CFG, old_divisor);
 	lapic_write(LAPIC_LVT_TIMER, old_lvt);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return count;
 }
 

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <list.h>
 #include <paging.h>
-#include <virtual_memory.h>
+#include <user_vm.h>
 
 #define move_to_user_mode()                                                    \
 	__asm__("movl $0xC0000000,%%eax\n\t"                                   \
@@ -152,6 +152,8 @@ typedef struct task_struct {
 	void *entry_argument;
 
 	/* 地址空间/内存管理 */
+	/* Last user ESP, captured on syscall entry for user-copy stack growth. */
+	uint32_t user_stack_pointer;
 	struct mm_struct *mm; /* 进程地址空间（线程共享） */
 	// struct mm_struct *active_mm;      /* 内核线程使用的活跃
 	// mm（通常借用） */
@@ -174,6 +176,8 @@ extern task_t *init_task0;
 extern task_t *init_process;
 int init_task(void);
 int task_wake(task_t *task);
+int do_fork(const uint32_t *frame);
+void task_exit(int32_t status) __attribute__((noreturn));
 /* Create a suspended TASK_NEW kernel task; start only after caller setup. */
 task_t *create_kernel_task(const char *name, task_entry_t entry,
 			   void *argument);

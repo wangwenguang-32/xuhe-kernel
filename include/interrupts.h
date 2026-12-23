@@ -28,6 +28,7 @@
 #define disable_irq() __asm__ __volatile__("cli" : : : "memory")
 #define enable_irq() __asm__ __volatile__("sti" : : : "memory")
 
+void idt_init(void);
 void division_error();
 void keyboard_isr();
 void page_fault();

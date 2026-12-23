@@ -1,5 +1,5 @@
 #include <char_device.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 #define MAX_CHAR_DEVICES 32U
 static char_device_t *devices[MAX_CHAR_DEVICES];
 static uint32_t count;
@@ -14,14 +14,14 @@ static int equal_names(const char *a, const char *b)
 }
 char_device_t *char_device_lookup(device_id_t id)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	char_device_t *result = 0;
 	for (uint32_t i = 0; i < count; i++)
 		if (devices[i]->device_id == id) {
 			result = devices[i];
 			break;
 		}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 char_device_t *char_device_find(const char *name)
@@ -30,26 +30,26 @@ char_device_t *char_device_find(const char *name)
 	char_device_t *result = 0;
 	if (!name)
 		return 0;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	for (uint32_t i = 0; i < count; i++)
 		if (equal_names(devices[i]->name, name)) {
 			result = devices[i];
 			break;
 		}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 char_device_t *char_device_get(uint32_t index)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	char_device_t *result = index < count ? devices[index] : 0;
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 uint32_t char_device_count(void)
 {
-	uint32_t flags = mm_irq_save(), result = count;
-	mm_irq_restore(flags);
+	uint32_t flags = local_irq_save(), result = count;
+	local_irq_restore(flags);
 	return result;
 }
 /* An operations table identifies a driver family within this registry. */
@@ -90,33 +90,33 @@ int char_register(char_device_t *device)
 	if (!device || !device->name || !*device->name || !device->operations ||
 	    (!device->operations->read && !device->operations->write))
 		return CHAR_ERR_INVALID;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	for (uint32_t i = 0; i < count; i++) {
 		if (devices[i] == device) {
-			mm_irq_restore(flags);
+			local_irq_restore(flags);
 			return 0;
 		}
 		if (equal_names(devices[i]->name, device->name)) {
-			mm_irq_restore(flags);
+			local_irq_restore(flags);
 			return CHAR_ERR_EXISTS;
 		}
 	}
 	if (count == MAX_CHAR_DEVICES) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return CHAR_ERR_NO_SPACE;
 	}
 	if (device->device_id != DEVICE_ID_INVALID) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return CHAR_ERR_INVALID;
 	}
 	id = allocate_device_id(device);
 	if (!id) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return CHAR_ERR_NO_SPACE;
 	}
 	device->device_id = id;
 	devices[count++] = device;
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 int32_t char_read(device_id_t id, void *buffer, uint32_t size)

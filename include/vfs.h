@@ -38,7 +38,7 @@ struct vfs_inode_operations {
 	int (*rmdir)(vfs_inode_t *, const char *);
 };
 
-/* One shared object per loaded file. references counts open file handles.
+/* One shared object per loaded file. references counts open file descriptions.
  * Filesystems own inode storage; eviction is called at the last close.
  * All operations currently require serialized UP execution.
  */
@@ -84,6 +84,7 @@ struct vfs_file {
 	void *private_data;
 	const vfs_operations_t *operations;
 	uint32_t active;
+	uint32_t references; /* Shared open handle: fork/dup share position. */
 	uint32_t seekable;
 };
 /* Kernel handles/buffers only. Serialized UP calls.
@@ -96,6 +97,7 @@ int vfs_open(const char *path, uint32_t flags, vfs_file_t **result);
 int32_t vfs_read(vfs_file_t *file, void *buffer, uint32_t size);
 int32_t vfs_write(vfs_file_t *file, const void *buffer, uint32_t size);
 int vfs_seek(vfs_file_t *file, uint64_t absolute);
+int vfs_file_get(vfs_file_t *file);
 int vfs_close(vfs_file_t *file);
 int vfs_truncate(vfs_file_t *file, uint64_t size);
 int vfs_mkdir(const char *path);

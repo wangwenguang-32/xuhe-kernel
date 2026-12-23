@@ -5,7 +5,7 @@
 #include <kernel.h>
 #include <gdt.h>
 #include <pid.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 #include <printf.h>
 #include <vfs.h>
 
@@ -44,20 +44,7 @@ static void kernel_task_entry(void)
 	void *argument = current->entry_argument;
 	__asm__ volatile("sti" ::: "memory");
 	entry(argument);
-	for (uint32_t fd = 0; fd < TASK_MAX_FILES; fd++) {
-		if (current->files[fd]) {
-			vfs_close(current->files[fd]);
-			current->files[fd] = 0;
-		}
-	}
-	/* A returned task is retained as a zombie; its live stack must not be
-	 * freed. */
-	for (;;) {
-		__asm__ volatile("cli" ::: "memory");
-		current->exit_code = 0;
-		current->state = TASK_ZOMBIE;
-		schedule();
-	}
+	task_exit(0);
 }
 
 typedef char task_stack_room_check
@@ -106,10 +93,10 @@ task_t *create_kernel_task(const char *name, task_entry_t entry, void *argument)
 	task_t *task;
 	if (!entry || !kernel_mm.pgd)
 		return 0;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	pid = pid_alloc();
 	if (pid == PID_INVALID) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return 0;
 	}
 	task = allocate_task(pid, SCHED_NORMAL, name, entry, argument);
@@ -117,36 +104,36 @@ task_t *create_kernel_task(const char *name, task_entry_t entry, void *argument)
 		pid_free(pid);
 	else
 		task->ppid = current ? current->pid : 0;
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return task;
 }
 
 int task_start(task_t *task)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	if (!task || task == init_task0 || task->state != TASK_NEW ||
 	    !task->context || !task->entry || !task->mm || !task->mm->pgd) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return -1;
 	}
 	list_add_tail(&task->all_tasks_node, &all_task_head);
 	task->state = TASK_READY;
 	list_add_tail(&task->ready_node, &ready_task_head);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 
 int task_discard(task_t *task)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	if (!task || task == init_task0 || task->state != TASK_NEW ||
 	    task->mm != &kernel_mm) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return -1;
 	}
 	pid_free(task->pid);
 	free_page((uint32_t)task - PAGE_OFFSET);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 
@@ -156,7 +143,7 @@ int init_task(void)
 	if (current)
 		return 0;
 	kernel_mm = (mm_struct_t){0};
-	kernel_mm.pgd = _pdt;
+	kernel_mm.pgd = kernel_page_directory;
 	INIT_LIST_HEAD(&kernel_mm.vm_area_list);
 	pid_allocator_init();
 	init_task0 = allocate_task(0, SCHED_IDLE, "idle", idle_main, 0);
@@ -198,13 +185,44 @@ int init_task(void)
 
 int task_wake(task_t *task)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	if (!task || task == init_task0 || task->state != TASK_INTERRUPTIBLE) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return -1;
 	}
 	task->state = TASK_READY;
 	list_add_tail(&task->ready_node, &ready_task_head);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
+}
+
+/* Keep the zombie's task/stack until a future wait/reaper can release them.
+ * Switch CR3 before freeing user page tables; the kernel stack is direct mapped.
+ */
+void task_exit(int32_t status)
+{
+	mm_struct_t *mm;
+	uint32_t physical;
+
+	__asm__ volatile("cli" ::: "memory");
+	if (!current || current == init_task0) {
+		for (;;)
+			__asm__ volatile("hlt");
+	}
+	for (uint32_t fd = 0; fd < TASK_MAX_FILES; fd++) {
+		if (current->files[fd]) {
+			vfs_close(current->files[fd]);
+			current->files[fd] = 0;
+		}
+	}
+	mm = current->mm;
+	current->mm = &kernel_mm;
+	physical = (uint32_t)kernel_mm.pgd - PAGE_OFFSET;
+	__asm__ volatile("movl %0, %%cr3" :: "r"(physical) : "memory");
+	if (mm != &kernel_mm)
+		mm_release(mm);
+	current->exit_code = status;
+	current->state = TASK_ZOMBIE;
+	for (;;)
+		schedule();
 }

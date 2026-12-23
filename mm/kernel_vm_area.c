@@ -1,4 +1,4 @@
-#include "virtual_area.h"
+#include <kernel_vm_area.h>
 #include <kernel.h>
 #include <paging.h>
 #include <physical_memory.h>
@@ -71,10 +71,10 @@ int virtual_area_init(void)
 	uint32_t created[64], count = 0;
 	if (virtual_areas_ready)
 		return 0;
-	if (!_pdt || end - start > 64)
+	if (!kernel_page_directory || end - start > 64)
 		return -1;
 	for (index = start; index < end; index++) {
-		if (_pdt->entries[index] & PAGE_PRESENT)
+		if (kernel_page_directory->entries[index] & PAGE_PRESENT)
 			continue;
 		physical = alloc_page(GFP_KERNEL);
 		if (!physical)
@@ -82,7 +82,7 @@ int virtual_area_init(void)
 		uint32_t *table = (void *)(physical + KERNEL_VIRT_BASE);
 		for (uint32_t i = 0; i < 1024; i++)
 			table[i] = 0;
-		_pdt->entries[index] = physical | PAGE_PRESENT | PAGE_WRITE;
+		kernel_page_directory->entries[index] = physical | PAGE_PRESENT | PAGE_WRITE;
 		created[count++] = index;
 	}
 	/* Cache init allocates no pages and does not depend on kmalloc. */
@@ -95,8 +95,8 @@ failed:
 	while (count) {
 		uint32_t slot = created[--count];
 
-		free_page(_pdt->entries[slot] & ~4095U);
-		_pdt->entries[slot] = 0;
+		free_page(kernel_page_directory->entries[slot] & ~4095U);
+		kernel_page_directory->entries[slot] = 0;
 	}
 	return -1;
 }

@@ -1,7 +1,7 @@
 #include <tty.h>
 #include <vga.h>
 #include <char_device.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 
 #define NEXT_RECORD(index) (((index) + 1U) % TTY_QUEUE_SIZE)
 
@@ -35,7 +35,7 @@ static void discard_output(tty_t *terminal)
 
 void tty_flush_output(tty_t *terminal)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 
 	if (terminal && !terminal->output_stopped &&
 	    terminal->operation.write) {
@@ -44,7 +44,7 @@ void tty_flush_output(tty_t *terminal)
 			terminal->output_column =
 				terminal->operation.column(terminal);
 	}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 /* Called with IRQs disabled. Reserve a complete expansion before enqueuing. */
@@ -113,13 +113,13 @@ int32_t tty_write(tty_t *terminal, const void *buffer, uint32_t count)
 		return CHAR_ERR_INVALID;
 	if (!count)
 		return 0;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	if (!terminal->operation.write) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return CHAR_ERR_UNSUPPORTED;
 	}
 	if (terminal->termios.c_lflag & FLUSHO) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return count;
 	}
 	while (copied < count) {
@@ -127,7 +127,7 @@ int32_t tty_write(tty_t *terminal, const void *buffer, uint32_t count)
 			break;
 		copied++;
 	}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return copied ? (int32_t)copied : CHAR_ERR_AGAIN;
 }
 
@@ -264,7 +264,7 @@ void tty_handle_char(tty_t *terminal, int8_t value)
 
 	if (!terminal)
 		return;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	if (terminal->termios.c_iflag & ISTRIP)
 		c &= 0x7f;
 	literal = terminal->literal_next;
@@ -370,7 +370,7 @@ void tty_handle_char(tty_t *terminal, int8_t value)
 	terminal->edit[i] = c;
 	terminal->echo_width[i] = echo_edit_character(terminal, c);
 out:
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 int32_t tty_read(tty_t *terminal, void *buffer, uint32_t count)
@@ -382,15 +382,15 @@ int32_t tty_read(tty_t *terminal, void *buffer, uint32_t count)
 		return CHAR_ERR_INVALID;
 	if (!count)
 		return 0;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	if (terminal->termios.c_lflag & ICANON) {
 		if (terminal->record_head == terminal->record_tail) {
-			mm_irq_restore(flags);
+			local_irq_restore(flags);
 			return CHAR_ERR_AGAIN;
 		}
 		available = terminal->records[terminal->record_head];
 		if (available > tty_queue_count(&terminal->read)) {
-			mm_irq_restore(flags);
+			local_irq_restore(flags);
 			return CHAR_ERR_INVALID;
 		}
 		if (count > available)
@@ -401,25 +401,25 @@ int32_t tty_read(tty_t *terminal, void *buffer, uint32_t count)
 		if (!terminal->records[terminal->record_head])
 			terminal->record_head =
 				NEXT_RECORD(terminal->record_head);
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return copied;
 	}
 	while (copied < count && !dequeue_head(&terminal->read, &c))
 		((uint8_t *)buffer)[copied++] = (uint8_t)c;
 	minimum = terminal->termios.c_cc[VMIN];
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return copied || !minimum ? (int32_t)copied : CHAR_ERR_AGAIN;
 }
 
 uint32_t tty_take_signals(tty_t *terminal)
 {
-	uint32_t flags = mm_irq_save(), events = 0;
+	uint32_t flags = local_irq_save(), events = 0;
 
 	if (terminal) {
 		events = terminal->signal_events;
 		terminal->signal_events = 0;
 	}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return events;
 }
 
@@ -429,7 +429,7 @@ int tty_get_termios(tty_t *terminal, termios_t *attributes)
 
 	if (!terminal || !attributes)
 		return CHAR_ERR_INVALID;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	attributes->c_iflag = terminal->termios.c_iflag;
 	attributes->c_oflag = terminal->termios.c_oflag;
 	attributes->c_cflag = terminal->termios.c_cflag;
@@ -437,7 +437,7 @@ int tty_get_termios(tty_t *terminal, termios_t *attributes)
 	attributes->c_line = terminal->termios.c_line;
 	for (i = 0; i < NCCS; i++)
 		attributes->c_cc[i] = terminal->termios.c_cc[i];
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 
@@ -461,13 +461,13 @@ int tty_set_termios(tty_t *terminal, const termios_t *attributes, int flush)
 	     (attributes->c_oflag & TABDLY) != XTABS) ||
 	    attributes->c_cc[VTIME] || attributes->c_cc[VMIN] > 1)
 		return CHAR_ERR_UNSUPPORTED;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	if (!flush &&
 	    ((attributes->c_lflag ^ terminal->termios.c_lflag) & ICANON) &&
 	    (terminal->edit_length ||
 	     terminal->record_head != terminal->record_tail ||
 	     !EMPTY(&terminal->read))) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return CHAR_ERR_AGAIN;
 	}
 	if (flush)
@@ -485,7 +485,7 @@ int tty_set_termios(tty_t *terminal, const termios_t *attributes, int flush)
 		terminal->output_stopped = 0;
 		tty_flush_output(terminal);
 	}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 

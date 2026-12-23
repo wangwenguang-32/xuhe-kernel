@@ -9,6 +9,7 @@
 #define SYS_OPEN 5
 #define SYS_CLOSE 6
 #define SYS_WAITPID 7
+#define SYS_BRK 45
 #define SYS_SCHED_YIELD 158
 
 /* Xuhe Kernel-only wait-for-wakeup operation; NOT POSIX wait()/waitpid(). */
@@ -21,7 +22,10 @@
 /* EAX number; EBX/ECX/EDX arguments; EAX signed result.
  * Open flags are VFS_READ/WRITE/CREATE/TRUNCATE, not Linux O_*.
  * Descriptors start at 0; stdin/stdout/stderr are not preopened.
- * I/O may be short (at most 4096 bytes per call). */
+ * I/O may be short (at most 4096 bytes per call).
+ * brk: EBX=0 queries; returns the current byte break, including on failure.
+ * fork: parent receives child PID; child receives 0. waitpid is not implemented.
+ */
 struct syscall_frame {
 	uint32_t eax, ebx, ecx, edx, esi, edi, ebp;
 	uint32_t fs, es, ds;

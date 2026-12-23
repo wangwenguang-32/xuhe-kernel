@@ -1,7 +1,7 @@
 #include <slab.h>
 #include <physical_memory.h>
 #include <direct_map.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 
 #define SLAB_PAGE_SIZE 4096U
 #define CACHE_MAGIC 0x43414348U
@@ -50,9 +50,9 @@ int kmem_cache_init(struct kmem_cache *cache, const char *name, uint32_t size,
 		alignment = 8;
 	if ((alignment & (alignment - 1)) || alignment > SLAB_MAX_OBJECT_SIZE)
 		return -1;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	if (cache->magic == CACHE_MAGIC) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return -1;
 	}
 	*cache = (struct kmem_cache){0};
@@ -61,7 +61,7 @@ int kmem_cache_init(struct kmem_cache *cache, const char *name, uint32_t size,
 	cache->alignment = alignment;
 	cache->stride = (size + alignment - 1) & ~(alignment - 1);
 	cache->magic = CACHE_MAGIC;
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 
@@ -111,7 +111,7 @@ static int object_index(struct slab *slab, void *object, uint32_t *index)
 
 void *kmem_cache_alloc(struct kmem_cache *cache)
 {
-	uint32_t flags = mm_irq_save(), index;
+	uint32_t flags = local_irq_save(), index;
 	struct slab *slab;
 	void *object = 0;
 
@@ -137,7 +137,7 @@ void *kmem_cache_alloc(struct kmem_cache *cache)
 		slab_link(&cache->full, slab);
 	}
 out:
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return object;
 }
 
@@ -187,24 +187,24 @@ int kmem_cache_free(struct kmem_cache *cache, void *object)
 
 	if (!cache || !object)
 		return -1;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	result = slab_release(cache, object);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 
 int slab_free(void *object)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	int result = object ? slab_release(0, object) : -1;
 
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 
 int kmem_cache_destroy(struct kmem_cache *cache)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	int result = -1;
 
 	if (cache && cache->magic == CACHE_MAGIC && !cache->slab_count &&
@@ -212,6 +212,6 @@ int kmem_cache_destroy(struct kmem_cache *cache)
 		*cache = (struct kmem_cache){0};
 		result = 0;
 	}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }

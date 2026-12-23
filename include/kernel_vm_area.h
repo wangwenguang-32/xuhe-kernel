@@ -1,5 +1,5 @@
-#ifndef VIRTUAL_AREA_H
-#define VIRTUAL_AREA_H
+#ifndef XUHE_KERNEL_VM_AREA_H
+#define XUHE_KERNEL_VM_AREA_H
 #include <stdint.h>
 #define VAREA_RAM 1U
 #define VAREA_IO 2U
@@ -8,7 +8,7 @@ struct virtual_area {
 	struct virtual_area *next;
 };
 /* Slab-backed records; reserve returns NULL on metadata/address exhaustion.
- * Caller holds mm_irq_save protection while accessing records. Release only
+ * Caller must keep local interrupts disabled while accessing records. Release only
  * after unmapping/freeing backing resources; the record is invalid afterwards.
  */
 struct virtual_area *virtual_area_reserve(uint32_t size, uint32_t kind);

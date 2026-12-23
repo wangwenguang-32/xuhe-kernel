@@ -3,7 +3,7 @@
 #include <interrupts.h>
 #include <io.h>
 #include <io_mapping.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 
 #define APIC_DEFAULT_SPURIOUS_VECTOR 0xffU
 #define APIC_DEFAULT_IRQ_VECTOR_BASE 0x20U
@@ -69,7 +69,7 @@ int apic_init(uint8_t spurious_vector, uint8_t ext_irq_vector_base)
 		if (vector == spurious_vector || vector == APIC_SYSCALL_VECTOR)
 			return -1;
 	}
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	if (apic_state.ready) {
 		int result = -1;
 
@@ -77,7 +77,7 @@ int apic_init(uint8_t spurious_vector, uint8_t ext_irq_vector_base)
 		    ext_irq_vector_base == apic_state.legacy_vector_base)
 			result = 0;
 
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return result;
 	}
 	if (!cpu_has_apic())
@@ -130,7 +130,7 @@ int apic_init(uint8_t spurious_vector, uint8_t ext_irq_vector_base)
 	apic_state.spurious_irq_vector = spurious_vector;
 	apic_state.legacy_vector_base = ext_irq_vector_base;
 	apic_state.ready = 1;
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 restore:
 	if (enabled_here)
@@ -145,6 +145,6 @@ unmap:
 	apic_state.ioapic_inputs = 0;
 	apic_state.max_lvt = 0;
 failed:
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return -1;
 }

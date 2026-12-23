@@ -6,7 +6,17 @@ int32_t syscall_dispatch(const struct syscall_frame *frame)
 {
 	if (!frame || (frame->cs & 3U) != 3U || !current)
 		return -38;
+	current->user_stack_pointer = frame->esp;
 	switch (frame->eax) {
+	case SYS_EXIT:
+		task_exit((frame->ebx & 0xffU) << 8);
+	case SYS_FORK:
+		return do_fork((const uint32_t *)frame);
+	case SYS_BRK:
+		/* Linux raw brk ABI: return the old break on failure. */
+		if (frame->ebx)
+			vm_brk(current->mm, frame->ebx);
+		return vm_get_brk(current->mm);
 	case SYS_SCHED_YIELD:
 		schedule();
 		return 0;

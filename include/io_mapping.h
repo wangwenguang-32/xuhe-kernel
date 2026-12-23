@@ -10,7 +10,7 @@ struct iomap_area {
 };
 typedef struct iomap_area vm_iomap_area_t;
 
-int _init_iomap(void);
+int io_mapping_init(void);
 void iounmap(uint32_t address);
 static inline uint32_t readl(const volatile void *address)
 {

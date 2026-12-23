@@ -1,5 +1,5 @@
 #include <direct_map.h>
-#include <physical_memory.h>
+#include <bootmem.h>
 #include <kernel.h>
 
 #define TABLE_SPAN (4096U * 1024)
@@ -44,15 +44,13 @@ int direct_map_build(page_directory_t *directory)
 		if (directory->entries[first + i])
 			return -1;
 	for (i = 0; i < DIRECT_TABLES; i++) {
-		uint32_t physical = alloc_page(GFP_KERNEL);
+		uint32_t physical = bootmem_alloc_page();
 		uint32_t *table;
 		if (!physical)
 			break;
 		table = direct_map_pointer(physical);
-		if (!table) {
-			free_page(physical);
+		if (!table)
 			break;
-		}
 		for (j = 0; j < 1024; j++)
 			table[j] = (i * TABLE_SPAN + j * 4096) | PAGE_PRESENT |
 				   PAGE_WRITE;
@@ -62,11 +60,9 @@ int direct_map_build(page_directory_t *directory)
 	}
 	if (i == DIRECT_TABLES)
 		return 0;
-	while (i) {
-		uint32_t slot = first + --i;
-		free_page(directory->entries[slot] & ~4095U);
-		directory->entries[slot] = 0;
-	}
+	while (i)
+		directory->entries[first + --i] = 0;
+	bootmem_reset_tables();
 	return -1;
 }
 
@@ -74,7 +70,6 @@ int direct_map_build(page_directory_t *directory)
 void direct_map_activate(void)
 {
 	ready = 1;
-	physical_memory_enable_direct_map();
 }
 int direct_map_is_ready(void)
 {

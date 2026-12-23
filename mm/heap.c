@@ -2,7 +2,7 @@
 #include <slab.h>
 #include <physical_memory.h>
 #include <direct_map.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 #include <stdint.h>
 
 #define LARGE_MAGIC 0x48454150U
@@ -23,7 +23,7 @@ static const char *const class_names[CLASS_COUNT] = {
 static struct kmem_cache caches[CLASS_COUNT];
 static int heap_ready;
 
-int _init_kmalloc(void)
+int heap_init(void)
 {
 	uint32_t i;
 
@@ -80,7 +80,7 @@ void kfree(void *pointer)
 
 	if (!pointer || direct_map_physical(pointer, &physical))
 		return;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	if (physical_page_refcount(physical & ~4095U) != 1)
 		goto out;
 	/* Large allocations always return the address just after the page header. */
@@ -96,5 +96,5 @@ void kfree(void *pointer)
 	if (free_pages_checked(physical & ~4095U, pages))
 		object->magic = LARGE_MAGIC;
 out:
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }

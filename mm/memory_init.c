@@ -1,9 +1,10 @@
 #include <memory.h>
+#include <bootmem.h>
 #include <physical_memory.h>
 #include <heap.h>
 #include <io_mapping.h>
 #include <paging.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 #include <highmem.h>
 
 static memory_state_t state;
@@ -18,39 +19,42 @@ int memory_get_init_error(void)
 	return initialization_error;
 }
 
-int init_memory(void)
+int memory_init(void)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	int result = 0;
+
 	if (state == MEMORY_READY) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return 0;
 	}
 	if (state != MEMORY_OFFLINE) {
 		result = initialization_error ? initialization_error : -1;
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return result;
 	}
 	state = MEMORY_INITIALIZING;
-	if (_init_phy_mem())
+	if (bootmem_init())
 		result = MEMORY_ERR_PHYSICAL;
-	else if (_init_paging())
+	else if (paging_init())
 		result = MEMORY_ERR_PAGING;
-	else if (_init_iomap())
-		result = MEMORY_ERR_VIRTUAL;
-	else if (highmem_init())
-		result = MEMORY_ERR_VIRTUAL;
-	else if (physical_memory_enable_highmem())
+	else if (physical_memory_init())
 		result = MEMORY_ERR_PHYSICAL;
-	else if (_init_kmalloc())
-		result = MEMORY_ERR_HEAP;
-	else {
-		state = MEMORY_READY;
+	bootmem_destroy();
+
+	if (!result) {
+		if (io_mapping_init() || highmem_init())
+			result = MEMORY_ERR_VIRTUAL;
+		else if (heap_init())
+			result = MEMORY_ERR_HEAP;
 	}
+
 	if (result) {
 		initialization_error = result;
 		state = MEMORY_FAILED;
+	} else {
+		state = MEMORY_READY;
 	}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }

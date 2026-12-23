@@ -3,37 +3,21 @@
 #include <vfs.h>
 #include <heap.h>
 #include <kernel.h>
-#include <direct_map.h>
 #include <highmem.h>
-#include <physical_memory.h>
 #include <vga.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 
 #define ERR_FAULT -14
 #define ERR_BAD_FD -9
 #define IO_LIMIT 4096U
 
-/* Resolve user pages through their kernel aliases; never dereference a user
- * pointer in kernel mode. Demand paging/COW are not implemented here. */
+/* Kernel copies use the same VMA permission/demand/COW path as user faults. */
 static int user_page(uint32_t address, int writable, uint32_t *physical)
 {
-	uint32_t pde, pte, mask = PAGE_PRESENT | PAGE_USER;
-	if (!current || !current->mm || !current->mm->pgd ||
-	    address >= PAGE_OFFSET)
+	if (!current)
 		return -1;
-	if (writable)
-		mask |= PAGE_WRITE;
-	pde = current->mm->pgd->entries[address >> 22];
-	if ((pde & mask) != mask || (pde & 0x80U))
-		return -1;
-	uint32_t *table = direct_map_pointer(pde & ~4095U);
-	if (!table)
-		return -1;
-	pte = table[(address >> 12) & 1023U];
-	if ((pte & mask) != mask)
-		return -1;
-	*physical = (pte & ~4095U) | (address & 4095U);
-	return physical_page_refcount(*physical & ~4095U) ? 0 : -1;
+	return vm_resolve_user_page(current->mm, address, writable,
+				    current->user_stack_pointer, physical);
 }
 static int user_range(uint32_t address, uint32_t size, int writable)
 {
@@ -175,10 +159,10 @@ int32_t sys_console_write(uint32_t address, uint32_t count)
 			take = sizeof(buffer);
 		if (copy_user(address + done, buffer, take, 0))
 			return done ? (int32_t)done : ERR_FAULT;
-		flags = mm_irq_save();
+		flags = local_irq_save();
 		for (i = 0; i < take; i++)
 			vga_putchar(buffer[i]);
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		done += take;
 	}
 	return done;

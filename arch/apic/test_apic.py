@@ -89,7 +89,7 @@ def fixture(mode='ok'):
             control['events'].append(('lapic', address - 0xfc000000, value))
     def msr_write(register, value):
         control['msr'] = value
-    runner = Runner(functions, dict(mm_irq_save=save, mm_irq_restore=restore,
+    runner = Runner(functions, dict(local_irq_save=save, local_irq_restore=restore,
         cpu_has_apic=lambda: mode != 'no-cpu',
         apic_read_msr=lambda register: control['msr'], apic_write_msr=msr_write,
         iomap=map_io, iounmap=lambda address: control['events'].append(('unmap', address)),

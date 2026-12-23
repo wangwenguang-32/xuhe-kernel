@@ -315,8 +315,8 @@ void svga_init()
 		return;
 	}
 
-	//  map_virtual_range_to_physical(_pdt,(uint32_t)svga.fifoMem,(uint32_t)svga.fifoMem,(svga.fifoSize + 0xFFF) >> 12,PAGE_PRESENT|PAGE_WRITE);
-	//  map_virtual_range_to_physical(_pdt,(uint32_t)svga.fbMem,(uint32_t)svga.fbMem,(svga.fbSize + 0xFFF) >> 12,PAGE_PRESENT|PAGE_WRITE);
+	//  map_virtual_range_to_physical(kernel_page_directory,(uint32_t)svga.fifoMem,(uint32_t)svga.fifoMem,(svga.fifoSize + 0xFFF) >> 12,PAGE_PRESENT|PAGE_WRITE);
+	//  map_virtual_range_to_physical(kernel_page_directory,(uint32_t)svga.fbMem,(uint32_t)svga.fbMem,(svga.fbSize + 0xFFF) >> 12,PAGE_PRESENT|PAGE_WRITE);
 
 	svga_enable();
 	if (!svga_set_mode(1000, 800)) {

@@ -1,6 +1,6 @@
 #include <char_device.h>
 #include <tty.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 
 /* A NULL private pointer denotes tty0, resolved once per read/write call. */
 static tty_t *resolve_terminal(char_device_t *device)
@@ -10,24 +10,24 @@ static tty_t *resolve_terminal(char_device_t *device)
 
 static int32_t terminal_read(char_device_t *device, void *buffer, uint32_t count)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	tty_t *terminal = resolve_terminal(device);
 	int32_t result = terminal ? tty_read(terminal, buffer, count) :
 				   CHAR_ERR_NO_DEVICE;
 
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 
 static int32_t terminal_write(char_device_t *device, const void *buffer,
 			      uint32_t count)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	tty_t *terminal = resolve_terminal(device);
 	int32_t result = terminal ? tty_write(terminal, buffer, count) :
 				   CHAR_ERR_NO_DEVICE;
 
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 

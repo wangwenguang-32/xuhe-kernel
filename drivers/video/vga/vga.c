@@ -1,6 +1,6 @@
 #include <vga.h>
 #include <io.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 
 #define CRTC_INDEX 0x3d4
 #define CRTC_DATA 0x3d5
@@ -20,7 +20,7 @@ static void crtc_write(uint8_t index, uint8_t value)
 
 void cursor_set_pos(uint8_t row, uint8_t col)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	uint16_t position;
 	if (row >= LINES)
 		row = LINES - 1;
@@ -29,31 +29,31 @@ void cursor_set_pos(uint8_t row, uint8_t col)
 	position = row * COLUMNS + col;
 	crtc_write(CURSOR_POS_LOW, position & 255);
 	crtc_write(CURSOR_POS_HIGH, position >> 8);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 void cursor_get_pos(uint8_t *row, uint8_t *col)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	uint16_t position = crtc_read(CURSOR_POS_LOW);
 	position |= (uint16_t)crtc_read(CURSOR_POS_HIGH) << 8;
 	if (row)
 		*row = position / COLUMNS;
 	if (col)
 		*col = position % COLUMNS;
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 void cursor_enable(void)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	uint8_t last_scanline = crtc_read(0x09) & 0x1f;
 	uint8_t start = last_scanline ? last_scanline - 1 : 0;
 	/* Clear cursor-disable bit; preserve unrelated CRTC control bits. */
 	crtc_write(0x0a, (crtc_read(0x0a) & 0xc0) | start);
 	crtc_write(0x0b, (crtc_read(0x0b) & 0xe0) | last_scanline);
 	cursor_set_pos(ypos, xpos);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 struct text_console {
@@ -82,7 +82,7 @@ static void present(void)
 
 void vga_console_init(void)
 {
-	uint32_t flags = mm_irq_save(), i, j;
+	uint32_t flags = local_irq_save(), i, j;
 
 	if (!consoles_ready) {
 		for (i = 0; i < TTY_COUNT; i++) {
@@ -100,7 +100,7 @@ void vga_console_init(void)
 		present();
 		cursor_enable();
 	}
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 uint32_t vga_console_active(void)
@@ -114,11 +114,11 @@ int vga_console_switch(uint32_t index)
 
 	if (index >= TTY_COUNT)
 		return -1;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	vga_console_init();
 	active_console = index;
 	present();
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return 0;
 }
 
@@ -266,17 +266,17 @@ static void console_putchar(uint32_t index, uint8_t c)
 
 void vga_scroll_up(void)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 
 	vga_console_init();
 	scroll_console(&consoles[active_console]);
 	present();
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 void vga_clear(void)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	struct text_console *console;
 
 	vga_console_init();
@@ -286,19 +286,19 @@ void vga_clear(void)
 	console->escape = 0;
 	present();
 	cursor_enable();
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 /* Kernel printf and direct user console output follow the active console. */
 void vga_putchar(uint8_t c)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 
 	vga_console_init();
 	if (c == '\n')
 		console_putchar(active_console, '\r');
 	console_putchar(active_console, c);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 void vga_write(tty_t *terminal)
@@ -308,11 +308,11 @@ void vga_write(tty_t *terminal)
 
 	if (!terminal || terminal->console_index >= TTY_COUNT)
 		return;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	vga_console_init();
 	while (!dequeue_head(&terminal->write, &c))
 		console_putchar(terminal->console_index, (uint8_t)c);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 uint32_t vga_terminal_column(tty_t *terminal)

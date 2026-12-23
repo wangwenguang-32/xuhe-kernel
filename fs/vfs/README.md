@@ -68,3 +68,11 @@ They cover device routing, shared inodes/tables, errors and exhausted pools;
 VFS direct path delegation; real RAMFS create/read/write/truncate; Ext2 path,
 creation and read-only/truncation checks; and boot/rootfs initialization. They
 are not compiler or QEMU integration tests.
+
+## Shared open file descriptions
+
+vfs_open publishes a handle with references=1. vfs_file_get retains that same
+handle for an inherited fork descriptor; the processes share its position and
+private state. Each descriptor close drops one handle reference. Only the last
+close invokes the filesystem close callback, clears the slot and puts the inode.
+Two separate open calls still allocate two handles and retain two inode references.

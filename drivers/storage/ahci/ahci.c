@@ -4,7 +4,7 @@
 #include <io_mapping.h>
 #include <common.h>
 #include <dma.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 #include <block_device.h>
 
 #define AHCI_CAP 0x00
@@ -426,14 +426,14 @@ static int ahci_execute_locked(uint32_t slot, uint32_t cmd_type, uint64_t lba,
 static int ahci_execute_cmd(uint32_t slot, uint32_t command, uint64_t lba,
 			    uint32_t count, uint32_t buffer)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 	int result;
 	if (command_busy) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return AHCI_ERR_PORT_BUSY;
 	}
 	command_busy = 1;
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	if (disk_sectors && command != ATA_CMD_IDENTIFY &&
 	    (lba >= disk_sectors || count > disk_sectors - lba))
 		result = AHCI_ERR_INVALID_SECTORS;
@@ -449,9 +449,9 @@ static int ahci_execute_cmd(uint32_t slot, uint32_t command, uint64_t lba,
 		failed = 1;
 	}
 	__asm__ volatile("" ::: "memory");
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	command_busy = 0;
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 

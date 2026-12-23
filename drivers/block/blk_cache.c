@@ -2,32 +2,18 @@
 #include <printf.h>
 #include "block_internal.h"
 #include <physical_memory.h>
+#include <paging.h>
+#include <direct_map.h>
 #include <common.h>
 #include <block_device.h>
 
-#define PAGE_SIZE 4096
 
-// ========================
-// 块设备驱动配置
-// ========================
 
 #define BLK_CACHE_SIZE 128  // 缓存条目数
-#define BLK_CACHE_ENABLED 1 // 是否启用缓存
 
-#define PAGE_OFFSET 0xC0000000U
-#define va(x) ((uint32_t)(x) + PAGE_OFFSET)
-#define pa(x) ((uint32_t)(x) - PAGE_OFFSET)
-
-// ========================
-// 缓存结构定义
-// ========================
 
 // 哈希表大小（质数）
 #define BLK_CACHE_HASH_SIZE 63
-
-// ========================
-// 全局变量
-// ========================
 
 // 缓存节点池
 blk_cache_node_t *blk_cache_pool;
@@ -174,49 +160,45 @@ static void blk_cache_hash_remove(blk_cache_node_t *node)
  */
 int blk_cache_init(void)
 {
-	uint32_t i;
+	uint32_t i, pool_pa, data_pa;
+	blk_cache_node_t *pool;
+	uint8_t *data;
+	uint32_t pool_pages =(sizeof(blk_cache_node_t) * BLK_CACHE_SIZE + PAGE_SIZE - 1) /PAGE_SIZE;
+	uint32_t data_pages =(BLK_SECTOR_SIZE * BLK_CACHE_SIZE + PAGE_SIZE - 1) / PAGE_SIZE;
+	
 	if (blk_cache_pool)
 		return 0;
-
-	uint32_t pool_pages =
-		(sizeof(blk_cache_node_t) * BLK_CACHE_SIZE + PAGE_SIZE - 1) /
-		PAGE_SIZE;
-	uint32_t pool_pa = alloc_pages(pool_pages, GFP_KERNEL);
-	uint32_t data_pa;
+	pool_pa = alloc_pages(pool_pages, GFP_KERNEL);
 	if (!pool_pa)
 		return -1;
-	data_pa = alloc_pages(BLK_SECTOR_SIZE * BLK_CACHE_SIZE / PAGE_SIZE,
-			      GFP_KERNEL);
-	if (!data_pa) {
-		free_pages(pool_pa, pool_pages);
-		return -1;
-	}
-	blk_cache_pool = (blk_cache_node_t *)va(pool_pa);
-	uint8_t *blk_cache_data = (uint8_t *)va(data_pa);
-	// 初始化节点池
+	data_pa = alloc_pages(data_pages, GFP_KERNEL);
+	if (!data_pa)
+		goto free_pool;
+	pool = direct_map_pointer(pool_pa);
+	data = direct_map_pointer(data_pa);
+	if (!pool || !data)
+		goto free_data;
 	for (i = 0; i < BLK_CACHE_SIZE; i++) {
-		blk_cache_pool[i].data = blk_cache_data + i * blk_SECTOR_SIZE;
-		blk_cache_pool[i].valid = 0;
-		blk_cache_pool[i].dirty = 0;
-		blk_cache_pool[i].ref_count = 0;
-		blk_cache_pool[i].access_time = 0;
-		blk_cache_pool[i].lru_prev = NULL;
-		blk_cache_pool[i].lru_next = NULL;
-		blk_cache_pool[i].hash_next = NULL;
+		pool[i] = (blk_cache_node_t){0};
+		pool[i].data = data + i * BLK_SECTOR_SIZE;
 	}
-
-	// 初始化哈希表
-	for (i = 0; i < BLK_CACHE_HASH_SIZE; i++) {
+	for (i = 0; i < BLK_CACHE_HASH_SIZE; i++)
 		blk_cache_hash[i] = NULL;
-	}
-
 	lru_head = NULL;
 	lru_tail = NULL;
 	cache_hits = 0;
 	cache_misses = 0;
 	cache_evictions = 0;
 	current_time = 0;
+	/* Publish only after both allocations and all metadata are ready. */
+	blk_cache_pool = pool;
 	return 0;
+
+free_data:
+	free_pages(data_pa, data_pages);
+free_pool:
+	free_pages(pool_pa, pool_pages);
+	return -1;
 }
 
 /**
@@ -421,85 +403,3 @@ int blk_cache_clear(void)
 	blk_cache_flush();
 	return 0;
 }
-
-/**
- * 打印缓存统计信息
- */
-void blk_cache_print_stats(void)
-{
-	uint32_t used = 0;
-	uint32_t i;
-
-	for (i = 0; i < BLK_CACHE_SIZE; i++) {
-		if (blk_cache_pool && blk_cache_pool[i].valid) {
-			used++;
-		}
-	}
-
-	//printf("=== Disk Cache Statistics ===\n");
-	//printf("Total entries: %d\n", BLK_CACHE_SIZE);
-	//printf("Used entries: %d\n", used);
-	//printf("Cache hits: %d\n", cache_hits);
-	//printf("Cache misses: %d\n", cache_misses);
-	//printf("Cache evictions: %d\n", cache_evictions);
-
-	uint32_t total = cache_hits + cache_misses;
-	if (total > 0) {
-		//printf("Hit rate: %d%%\n", (cache_hits * 100) / total);
-	}
-	//printf("============================\n");
-}
-
-/**
- * 打印 LRU 链表信息
- */
-void blk_cache_print_lru(void)
-{
-	blk_cache_node_t *node = lru_head;
-	uint32_t idx = 0;
-
-	//printf("=== LRU Chain (Most Recent -> Least Recent) ===\n");
-	while (node && idx < BLK_CACHE_SIZE) {
-		if (node->valid) {
-			//printf("[%d] LBA=0x%x, RefCnt=%d, Time=%d, Dirty=%d\n",
-			//    idx, node->lba, node->ref_count, node->access_time, node->dirty);
-		}
-		node = node->lru_next;
-		idx++;
-	}
-	//printf("==============================================\n");
-}
-
-/**
- * 打印哈希表信息
- */
-void blk_cache_print_hash_table(void)
-{
-	uint32_t i;
-	uint32_t total_entries = 0;
-
-	//printf("=== Hash Table Statistics ===\n");
-	//printf("Hash table size: %d\n", BLK_CACHE_HASH_SIZE);
-
-	for (i = 0; i < BLK_CACHE_HASH_SIZE; i++) {
-		uint32_t chain_len = 0;
-		blk_cache_node_t *node = blk_cache_hash[i];
-
-		while (node) {
-			chain_len++;
-			total_entries++;
-			node = node->hash_next;
-		}
-
-		if (chain_len > 0) {
-			//printf("Bucket[%d]: %d entries\n", i, chain_len);
-		}
-	}
-
-	//printf("Total entries in hash table: %d\n", total_entries);
-	//printf("==============================\n");
-}
-
-/**
- * 检查磁盘是否初始化
- */

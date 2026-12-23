@@ -161,6 +161,7 @@ int vfs_open(const char *path, uint32_t flags, vfs_file_t **result)
 		*file = (vfs_file_t){0};
 		return VFS_ERR_INVALID;
 	}
+	file->references = 1;
 	file->active = 1;
 	*result = file;
 	return 0;
@@ -212,10 +213,21 @@ int vfs_truncate(vfs_file_t *file, uint64_t size)
 	return file->operations->truncate(file->inode, size);
 }
 
+int vfs_file_get(vfs_file_t *file)
+{
+	if (!valid_file(file) || !file->references ||
+	    file->references == 0xffffffffU)
+		return VFS_ERR_INVALID;
+	file->references++;
+	return 0;
+}
+
 int vfs_close(vfs_file_t *file)
 {
-	if (!valid_file(file))
+	if (!valid_file(file) || !file->references)
 		return VFS_ERR_INVALID;
+	if (--file->references)
+		return 0;
 	if (file->operations->close)
 		file->operations->close(file);
 	vfs_inode_t *inode = file->inode;

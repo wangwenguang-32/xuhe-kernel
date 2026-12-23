@@ -8,6 +8,6 @@ uint32_t kzalloc(uint32_t size);
 
 void kfree(void *ptr);
 
-int _init_kmalloc(void);
+int heap_init(void);
 
 #endif

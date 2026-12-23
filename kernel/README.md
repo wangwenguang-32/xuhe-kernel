@@ -10,7 +10,7 @@
 - memory/: physical-page reference tracking used by COW.
 
 Public headers and exported assembly symbols retain their established names.
-link.lds remains at the kernel root because the recursive linker runs there.
+The top-level linker.lds places the kernel after the page-aligned boot image.
 trap.c is an empty legacy file excluded from the build.
 Serial remains an early diagnostic backend; a future general UART driver belongs
 in drivers/char/serial/.

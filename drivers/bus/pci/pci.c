@@ -1,6 +1,6 @@
 #include <io.h>
 #include <pci.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 
 static uint32_t config_address(const PCIAddress *addr, uint8_t offset)
 {
@@ -11,59 +11,59 @@ static uint32_t config_address(const PCIAddress *addr, uint8_t offset)
 
 uint32_t PCI_Read32(PCIAddress *addr, uint8_t offset)
 {
-	uint32_t flags = mm_irq_save(), value;
+	uint32_t flags = local_irq_save(), value;
 
 	outl(PCI_ADDR, config_address(addr, offset));
 	value = inl(PCI_DATA);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return value;
 }
 
 uint32_t PCI_Read16(PCIAddress *addr, uint8_t offset)
 {
-	uint32_t flags = mm_irq_save(), value;
+	uint32_t flags = local_irq_save(), value;
 
 	outl(PCI_ADDR, config_address(addr, offset));
 	value = inw(PCI_DATA + (offset & 2));
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return value;
 }
 
 uint32_t PCI_Read8(PCIAddress *addr, uint8_t offset)
 {
-	uint32_t flags = mm_irq_save(), value;
+	uint32_t flags = local_irq_save(), value;
 
 	outl(PCI_ADDR, config_address(addr, offset));
 	value = inb(PCI_DATA + (offset & 3));
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return value;
 }
 
 void PCI_Write32(PCIAddress *addr, uint8_t offset, uint32_t value)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 
 	outl(PCI_ADDR, config_address(addr, offset));
 	outl(PCI_DATA, value);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 void PCI_Write16(PCIAddress *addr, uint8_t offset, uint32_t value)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 
 	outl(PCI_ADDR, config_address(addr, offset));
 	outw(PCI_DATA + (offset & 2), value);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 void PCI_Write8(PCIAddress *addr, uint8_t offset, uint32_t value)
 {
-	uint32_t flags = mm_irq_save();
+	uint32_t flags = local_irq_save();
 
 	outl(PCI_ADDR, config_address(addr, offset));
 	outb(PCI_DATA + (offset & 3), value);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 }
 
 bool PCI_ScanDevice(PCIScanState *state)
@@ -133,10 +133,10 @@ uint32_t PCI_GetBarSize(PCIAddress *addr, uint32_t index)
 	if (index >= 6)
 		return 0;
 	offset = 0x10 + index * 4;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	old = PCI_Read32(addr, offset);
 	if (!(old & 1) && (old & 6)) {
-		mm_irq_restore(flags);
+		local_irq_restore(flags);
 		return 0;
 	}
 	command = PCI_GetCommand(addr);
@@ -145,7 +145,7 @@ uint32_t PCI_GetBarSize(PCIAddress *addr, uint32_t index)
 	mask = PCI_Read32(addr, offset);
 	PCI_Write32(addr, offset, old);
 	PCI_SetCommand(addr, command);
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	mask &= old & 1 ? ~3U : ~15U;
 	return mask ? ~mask + 1 : 0;
 }

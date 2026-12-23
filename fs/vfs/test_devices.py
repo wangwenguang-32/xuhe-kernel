@@ -51,7 +51,7 @@ def inode(**fields):
 
 def file():
     return dict(inode=0, flags=0, position=0, private_data=0, operations=0,
-                active=0, seekable=0)
+                active=0, references=0, seekable=0)
 
 
 def ops(**fields):
@@ -183,6 +183,23 @@ def main():
     assert vfs.call('vfs_close', [second]) == 0 and not shared['references']
     assert vfs.call('vfs_read', [first, buffer(1), 1]) == values['VFS_ERR_INVALID']
     print('Character: inode/number binding, cached callbacks, AGAIN, shared inode and close passed')
+    # fork retains the same open file description, including offset/state.
+    status, inherited = open_path('/dev/tty1')
+    assert status == 0 and inherited['references'] == 1
+    shared = inherited['inode']
+    assert vfs.call('vfs_file_get', [inherited]) == 0
+    assert inherited['references'] == 2 and shared['references'] == 1
+    assert vfs.call('vfs_close', [inherited]) == 0
+    assert inherited['active'] and inherited['references'] == 1
+    assert vfs.call('vfs_write', [inherited, pointer('x'), 1]) == 1
+    inherited['references'] = 0xffffffff
+    assert vfs.call('vfs_file_get', [inherited]) == values['VFS_ERR_INVALID']
+    inherited['references'] = 1
+    assert vfs.call('vfs_close', [inherited]) == 0
+    assert not shared['references'] and not inherited['active']
+    assert vfs.call('vfs_file_get', [inherited]) == values['VFS_ERR_INVALID']
+    print('fork file lifetime: shared open handle survives first close and releases inode on last close passed')
+
 
     status, held = open_path('/dev/tty1')
     assert status == 0

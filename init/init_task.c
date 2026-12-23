@@ -1,66 +1,80 @@
 #include <process.h>
 #include <physical_memory.h>
-#include <heap.h>
 #include <kernel.h>
 #include <printf.h>
 #include <highmem.h>
 #include <direct_map.h>
 
 #define INIT_ENTRY 0x08048000U
-#define INIT_STACK_PAGE 0xbffff000U
+#define INIT_STACK_PAGE (USER_STACK_START - PAGE_SIZE)
 extern const uint8_t user_init_start[], user_init_end[];
 extern void enter_user_init(void);
 
-int prepare_user_init(task_t *task)
+static int register_init_area(mm_struct_t *mm, uint32_t start,
+			      uint32_t flags, vma_type_t type)
 {
-	uint32_t directory = 0, code = 0, stack = 0, i;
-	uint8_t *code_pointer;
-	uint32_t length = user_init_end - user_init_start;
-	mm_struct_t *mm = (void *)kzalloc(sizeof(*mm));
-	if (!mm || !length || length > PAGE_SIZE) {
-		kfree(mm);
+	vm_area_t *vma = alloc_vma();
+
+	if (!vma)
+		return -1;
+	vma->vm_start = start;
+	vma->vm_end = start + PAGE_SIZE;
+	vma->vm_flags = flags | VM_PRIVATE | VM_ANON;
+	vma->vm_type = type;
+	if (insert_vma(mm, vma)) {
+		free_vma(vma);
 		return -1;
 	}
-	directory = alloc_page(GFP_KERNEL);
+	return 0;
+}
+
+int prepare_user_init(task_t *task)
+{
+	uint32_t code = 0, stack = 0, i;
+	uint8_t *code_pointer;
+	uint32_t length = user_init_end - user_init_start;
+	mm_struct_t *mm;
+
+	if (!task || !length || length > PAGE_SIZE)
+		return -1;
+	mm = mm_create();
+	if (!mm)
+		return -1;
+	if (register_init_area(mm, INIT_ENTRY, VM_READ | VM_EXEC, VMA_TYPE_CODE) ||
+	    register_init_area(mm, INIT_STACK_PAGE,
+			       VM_READ | VM_WRITE | VM_GROWSDOWN, VMA_TYPE_STACK))
+		goto failed;
 	code = alloc_page(GFP_HIGHUSER | __GFP_ZERO);
 	stack = alloc_page(GFP_HIGHUSER | __GFP_ZERO);
-	if (!directory || !code || !stack)
+	if (!code || !stack)
 		goto failed;
-	mm->pgd = (void *)(directory + PAGE_OFFSET);
-	for (i = 0; i < PAGE_DIR_ENTRIES; i++)
-		mm->pgd->entries[i] = 0;
-	for (i = PAGE_OFFSET >> 22; i < PAGE_DIR_ENTRIES; i++)
-		mm->pgd->entries[i] = _pdt->entries[i];
 	code_pointer = kmap_page(code);
 	if (!code_pointer)
 		goto failed;
 	for (i = 0; i < length; i++)
 		code_pointer[i] = user_init_start[i];
 	kunmap_page(code_pointer);
-	if (map_virtual_to_physical(mm->pgd, INIT_ENTRY, code,
-				    PAGE_PRESENT | PAGE_USER) ||
-	    map_virtual_to_physical(mm->pgd, INIT_STACK_PAGE, stack,
-				    PAGE_PRESENT | PAGE_WRITE | PAGE_USER))
-		goto failed_tables;
-	INIT_LIST_HEAD(&mm->vm_area_list);
+	if (vm_map_page(mm, INIT_ENTRY, code, PAGE_PRESENT | PAGE_USER))
+		goto failed;
+	code = 0; /* The PTE now owns this reference. */
+	if (vm_map_page(mm, INIT_STACK_PAGE, stack,
+			PAGE_PRESENT | PAGE_WRITE | PAGE_USER))
+		goto failed;
+	stack = 0;
 	mm->code_start = INIT_ENTRY;
 	mm->code_end = INIT_ENTRY + length;
+	mm->heap_start = INIT_ENTRY + PAGE_SIZE;
+	mm->heap_end = mm->heap_start;
 	mm->stack_start = INIT_STACK_PAGE;
 	mm->stack_end = INIT_STACK_PAGE + PAGE_SIZE;
 	task->mm = mm;
 	return 0;
-failed_tables:
-	for (i = 0; i < (PAGE_OFFSET >> 22); i++)
-		if (mm->pgd->entries[i] & PAGE_PRESENT)
-			free_page(mm->pgd->entries[i] & ~4095U);
 failed:
-	if (directory)
-		free_page(directory);
 	if (code)
-		free_page(code);
+		physical_page_put(code);
 	if (stack)
-		free_page(stack);
-	kfree(mm);
+		physical_page_put(stack);
+	mm_release(mm);
 	return -1;
 }
 

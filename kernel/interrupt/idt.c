@@ -52,7 +52,7 @@ void sti()
 	__asm__ __volatile__("sti");
 }
 
-void init_idt()
+void idt_init(void)
 {
 	_set_idt_entry(FAULT_DIVISION_ERROR, SEG_KERNEL_CODE, division_error,
 		       0);

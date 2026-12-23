@@ -4,44 +4,8 @@
 #include <stdint.h>
 #include <gfp.h>
 
-#define AddressRangeMemory 1   // 操作系统可用的内存
-#define AddressRangeReserved 2 // 已占用/保留的内存
-#define AddressRangeACPI 3     //ACPI解析后可用的内存
-#define AddressRangeNVS 4      //ACPI NVS专用内存（不可分配）
-#define AddressRangeUnusable 5 //硬件错误导致的不可用内存
-#define AddressRangeDisabled 6 //未启用的内存区域
-
-#define MAX_MAP_NUM 20
-
 /* Valid orders are 0..18 (4 KiB..1 GiB), independently within each zone. */
 #define PHYSICAL_BUDDY_ORDERS 19U
-
-struct memory_region //memory_region
-{
-	uint64_t base_addr;
-	uint64_t length;
-	unsigned int type;
-};
-
-static inline const char *addr_range_type_str(unsigned type)
-{
-	switch (type) {
-	case AddressRangeMemory:
-		return "usable";
-	case AddressRangeReserved:
-		return "reserved";
-	case AddressRangeACPI:
-		return "acpi";
-	case AddressRangeNVS:
-		return "nvs";
-	case AddressRangeUnusable:
-		return "unusable";
-	case AddressRangeDisabled:
-		return "disabled";
-	default:
-		return "invalid memory type";
-	}
-}
 
 #define PAGE_ALIGN_DOWN(addr) ((addr) & ~0xFFFU)
 #define PAGE_ALIGN_UP(addr) (((addr) + 0xFFFU) & ~0xFFFU)
@@ -85,7 +49,6 @@ typedef struct {
 
 int physical_memory_get_zone_stats(enum physical_zone_id zone,
 				   physical_zone_stats_t *stats);
-int physical_memory_enable_highmem(void);
 /* Atomic validation; live subranges are allowed, shared pages are rejected. */
 int free_pages_checked(uint32_t start_addr, uint32_t count);
 void physical_memory_get_stats(physical_memory_stats_t *stats);
@@ -95,10 +58,7 @@ int physical_page_get(uint32_t address);
 int physical_page_put(uint32_t address);
 uint32_t physical_page_refcount(uint32_t address);
 
-struct multiboot_tag_mmap;
-void reserve_boot_memory(uint32_t start, uint32_t end);
-void setup_mmap(struct multiboot_tag_mmap *tag);
-int _init_phy_mem(void);
-void physical_memory_enable_direct_map(void);
+/* Import both zones from bootmem. HIGHMEM allocation waits for PKMAP. */
+int physical_memory_init(void);
 
 #endif

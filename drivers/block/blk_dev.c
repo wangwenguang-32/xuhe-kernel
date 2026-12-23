@@ -1,6 +1,6 @@
 #include <block_device.h>
 #include <common.h>
-#include <mm_lock.h>
+#include <irqflags.h>
 #include "block_internal.h"
 
 #define MAX_BLOCK_DEVICES 16U
@@ -98,7 +98,7 @@ int blk_register(block_device_t *device)
 	    device->sector_size != 512 || !device->operations ||
 	    !device->operations->read || !device->operations->write)
 		return -1;
-	flags = mm_irq_save();
+	flags = local_irq_save();
 	if (registered(device)) {
 		result = 0;
 		goto out;
@@ -122,7 +122,7 @@ int blk_register(block_device_t *device)
 	devices[device_count++] = device;
 	result = 0;
 out:
-	mm_irq_restore(flags);
+	local_irq_restore(flags);
 	return result;
 }
 block_device_t *blk_device_get(uint32_t index)

@@ -23,7 +23,7 @@ typedef enum {
 #define MEMORY_ERR_PAGING -2
 #define MEMORY_ERR_VIRTUAL -3
 #define MEMORY_ERR_HEAP -4
-int init_memory(void);
+int memory_init(void);
 memory_state_t memory_get_state(void);
 int memory_get_init_error(void);
 

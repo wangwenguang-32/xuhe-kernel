@@ -85,9 +85,6 @@ void blk_get_cache_stats_detailed(uint32_t *hits, uint32_t *misses,
 uint32_t blk_get_cache_hit_rate(void);
 /* Sync dirty sectors before invalidating; fail if pinned or writeback fails. */
 int blk_cache_clear(void);
-void blk_cache_print_stats(void);
-void blk_cache_print_lru(void);
-void blk_cache_print_hash_table(void);
 #ifdef __cplusplus
 }
 #endif

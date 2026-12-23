@@ -27,19 +27,18 @@ void main(uint32_t magic, uint32_t boot_info_physical)
 	__asm__ volatile("cli" ::: "memory");
 	cls();
 	printf("[boot] Xuhe Kernel\n");
-	init_idt();
+	idt_init();
 	if (magic != MULTIBOOT2_BOOTLOADER_MAGIC || (boot_info_physical & 7U) ||
 	    !direct_map_contains_physical(boot_info_physical, 8))
 		boot_failure("invalid Multiboot2 information");
 	uint32_t *info = direct_map_pointer(boot_info_physical);
 	if (info[0] < 16 ||
 	    !direct_map_contains_physical(boot_info_physical, info[0]))
-		boot_failure(
-			"Multiboot2 information outside bootstrap mapping");
+		boot_failure("Multiboot2 information outside bootstrap mapping");
 	/* Pass the physical resource address; the parser uses its high alias. */
 	if (multiboot_info_process(magic, boot_info_physical))
 		boot_failure("malformed or missing boot memory information");
-	if (init_memory()) {
+	if (memory_init()) {
 		boot_failure("memory initialization error");
 	}
 	physical_memory_stats_t stats;
