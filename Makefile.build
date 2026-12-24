@@ -1,59 +1,52 @@
-PHONY := __build
-__build:
-
-
-obj-y :=
-subdir-y :=
-EXTRA_CFLAGS :=
-EXTRA_LDFLAGS :=
+# The top-level Makefile already defines obj-y. Subdirectories supply their own.
+ifneq ($(CURDIR),$(TOPDIR))
 include Makefile
-
-# obj-y := a.o b.o c/ d/
-# $(filter %/, $(obj-y))   : c/ d/
-# __subdir-y  : c d
-# subdir-y    : c d
-__subdir-y	:= $(patsubst %/,%,$(filter %/, $(obj-y)))
-subdir-y	+= $(__subdir-y)
-
-# c/built-in.o d/built-in.o
-subdir_objs := $(foreach f,$(subdir-y),$(f)/built-in.o)
-
-# a.o b.o
-cur_objs := $(filter-out %/, $(obj-y))
-dep_files := $(foreach f,$(cur_objs),.$(f).d)
-dep_files := $(wildcard $(dep_files))
-
-ifneq ($(dep_files),)
-  include $(dep_files)
 endif
 
+# V=1 prints the actual commands. Keep diagnostics on the tool's own streams.
+ifeq ($(V),1)
+Q :=
+else
+Q := @
+rel_dir := $(subst $(TOPDIR)/,,$(CURDIR)/)
+ifeq ($(findstring s,$(firstword -$(MAKEFLAGS))),)
+status = @printf '  %-7s %s\n' '$(1)' '$(rel_dir)$(2)'
+endif
+endif
+
+.PHONY: __build FORCE
+__build: built-in.o
+	@:
+
+subdir-y += $(patsubst %/,%,$(filter %/,$(obj-y)))
+subdir_objs := $(addsuffix /built-in.o,$(subdir-y))
+cur_objs := $(filter-out %/,$(obj-y))
+dep_files := $(wildcard $(foreach o,$(cur_objs),.$(o).d))
+
+ifneq ($(dep_files),)
+include $(dep_files)
+endif
 
 # Old objects without dependency files must be rebuilt once to learn headers.
 missing_dep_objs := $(foreach o,$(cur_objs),$(if $(wildcard .$(o).d),,$(o)))
 ifneq ($(strip $(missing_dep_objs)),)
-$(missing_dep_objs): FORCE_DEPENDENCIES
+$(missing_dep_objs): FORCE
 endif
-PHONY += FORCE_DEPENDENCIES
-FORCE_DEPENDENCIES:
 
-PHONY += $(subdir-y)
+# Visit each subtree, but relink the parent only if an input actually changed.
+FORCE:
 
+$(subdir_objs): FORCE
+	$(Q)$(MAKE) --no-print-directory -C $(@D) -f $(TOPDIR)/Makefile.build __build
 
-__build : $(subdir-y) built-in.o
+built-in.o: $(cur_objs) $(subdir_objs)
+	$(call status,LD,$@)
+	$(Q)$(LD) -r -o $@ $^ -melf_i386 $(EXTRA_LDFLAGS)
 
-$(subdir-y):
-	make -C $@ -f $(TOPDIR)/Makefile.build
+%.o: %.S
+	$(call status,AS,$@)
+	$(Q)$(CC) $(CFLAGS) $(EXTRA_CFLAGS) $(CFLAGS_$@) -MMD -MP -MF .$@.d -MT $@ -c -o $@ $<
 
-built-in.o : $(cur_objs) $(subdir_objs)
-	$(LD) -r -o $@ $^ -melf_i386 $(EXTRA_LDFLAGS)
-
-
-%.o : %.S
-	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) $(CFLAGS_$@) -MMD -MP -MF .$@.d -MT $@ -c -o $@ $<
-
-%.o : %.c
-	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) $(CFLAGS_$@) -MMD -MP -MF .$@.d -MT $@ -c -o $@ $<
-
-
-	
-.PHONY : $(PHONY)
+%.o: %.c
+	$(call status,CC,$@)
+	$(Q)$(CC) $(CFLAGS) $(EXTRA_CFLAGS) $(CFLAGS_$@) -MMD -MP -MF .$@.d -MT $@ -c -o $@ $<

@@ -87,6 +87,8 @@ make
 make CROSS_COMPILE=i686-elf-
 ```
 
+默认日志用 `CC`、`AS` 和 `LD` 标明编译、汇编和链接步骤，路径相对于仓库根目录。`READY kernel.bin` 表示目标已就绪。使用 `make V=1` 查看完整命令，使用 `make -s` 隐藏进度。编译器和链接器的警告、错误会照常显示。
+
 产物名为 `kernel.bin`，实际格式是 ELF32，可由 GRUB 的 `multiboot2` 命令加载。构建还会生成 `*.o`、`built-in.o` 和 `.*.o.d`；其中依赖文件用于在头文件变化后重新编译相关源文件。
 
 可选检查：
@@ -95,7 +97,7 @@ make CROSS_COMPILE=i686-elf-
 grub-file --is-x86-multiboot2 kernel.bin
 ```
 
-命令成功时退出状态为 0。顶层 `make clean` 清理目标文件和内核，`make distclean` 还清理依赖文件。现有构建规则未保证并行构建顺序，入门运行示例使用普通 `make`。
+命令成功时退出状态为 0。顶层 `make clean` 清理目标文件和内核，`make distclean` 还清理依赖文件。
 
 ## 准备引导镜像
 

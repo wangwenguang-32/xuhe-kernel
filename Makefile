@@ -1,5 +1,4 @@
-
-CROSS_COMPILE = 
+CROSS_COMPILE =
 AS		= $(CROSS_COMPILE)as
 LD		= $(CROSS_COMPILE)ld
 CC		= $(CROSS_COMPILE)gcc
@@ -14,37 +13,30 @@ OBJDUMP		= $(CROSS_COMPILE)objdump
 export AS LD CC CPP AR NM
 export STRIP OBJCOPY OBJDUMP
 
-CFLAGS :=   -m32 -fno-builtin -fno-stack-protector -nostartfiles -g -std=gnu99
-CFLAGS += -I $(shell pwd)/include
-
+TOPDIR := $(CURDIR)
+CFLAGS := -m32 -fno-builtin -fno-stack-protector -nostartfiles -g -std=gnu99
+CFLAGS += -I $(TOPDIR)/include
 LDFLAGS := -T linker.lds -m32 -nostdlib -Wl,--build-id=none
 
-export CFLAGS LDFLAGS
-
-TOPDIR := $(shell pwd)
-export TOPDIR
+export TOPDIR CFLAGS LDFLAGS
 
 TARGET := kernel.bin
-
-
 obj-y += arch/ init/ kernel/ mm/ drivers/ fs/
 
+.PHONY: all clean distclean
+all: $(TARGET)
+	$(call status,READY,$(TARGET))
 
-all : start_recursive_build $(TARGET)
-	@echo $(TARGET) has been built!
+include Makefile.build
 
-start_recursive_build:
-	make -C ./ -f $(TOPDIR)/Makefile.build
-
-$(TARGET) : built-in.o
-	$(CC) -o $(TARGET) built-in.o $(LDFLAGS) 
+$(TARGET): built-in.o linker.lds
+	$(call status,LD,$@)
+	$(Q)$(CC) -o $@ $< $(LDFLAGS)
 
 clean:
-	rm -f $(shell find -name "*.o")
-	rm -f $(TARGET)
+	$(call status,CLEAN,*.o $(TARGET))
+	$(Q)rm -f $(shell find -name "*.o") $(TARGET)
 
-distclean:
-	rm -f $(shell find -name "*.o")
-	rm -f $(shell find -name "*.d")
-	rm -f $(TARGET)
-	
+distclean: clean
+	$(call status,CLEAN,*.d)
+	$(Q)rm -f $(shell find -name "*.d")
