@@ -31,7 +31,6 @@ int ext2_read_disk_inode(struct ext2_instance *fs, uint32_t number,
 struct ext2_inode_info {
 	vfs_inode_t vfs_inode;
 	struct ext2_inode_info *next;
-	struct ext2_instance *fs;
 	uint32_t block[15];
 	uint32_t orphan;
 	uint32_t flags;
@@ -46,12 +45,13 @@ struct ext2_inode_info {
 static void evict_inode(vfs_inode_t *inode)
 {
 	struct ext2_inode_info *opened = inode->private_data;
-	struct ext2_inode_info **link = &opened->fs->inodes;
+	struct ext2_instance *fs = ext2_inode_instance(inode);
+	struct ext2_inode_info **link = &fs->inodes;
 
 	if (opened->orphan) {
-		if (ext2_reap_inode(opened->fs, inode->number))
+		if (ext2_reap_inode(fs, inode->number))
 			return;
-		opened->fs->orphans--;
+		fs->orphans--;
 	}
 	while (*link && *link != opened)
 		link = &(*link)->next;
@@ -60,11 +60,14 @@ static void evict_inode(vfs_inode_t *inode)
 	kfree(opened);
 }
 static const struct vfs_inode_operations ext2_directory_operations;
+static const struct vfs_inode_operations ext2_regular_operations = {
+	.truncate = ext2_resize_inode,
+};
 
 static void decode_inode(struct ext2_inode_info *opened, uint32_t number,
 			 const ext2_inode_t *disk_inode)
 {
-	struct ext2_instance *fs = opened->fs;
+	struct ext2_instance *fs = ext2_inode_instance(&opened->vfs_inode);
 	uint32_t type = disk_inode->mode & EXT2_TYPE_MASK, i;
 
 	opened->vfs_inode.number = number;
@@ -99,8 +102,9 @@ static void decode_inode(struct ext2_inode_info *opened, uint32_t number,
 						     VFS_INODE_REGULAR;
 	if (type == EXT2_S_IFDIR)
 		opened->vfs_inode.operations = &ext2_directory_operations;
+	else
+		opened->vfs_inode.operations = &ext2_regular_operations;
 	opened->vfs_inode.private_data = opened;
-	opened->vfs_inode.evict = evict_inode;
 }
 
 
@@ -121,7 +125,7 @@ int ext2_get_inode(struct ext2_instance *fs, uint32_t number,
 	opened = (void *)kzalloc(sizeof(*opened));
 	if (!opened)
 		return VFS_ERR_NO_SPACE;
-	opened->fs = fs;
+	opened->vfs_inode.super = &fs->vfs;
 	if (ext2_read_disk_inode(fs, number, &disk_inode)) {
 		kfree(opened);
 		return VFS_ERR_IO;
@@ -142,29 +146,25 @@ int ext2_get_inode(struct ext2_instance *fs, uint32_t number,
 /* Borrowed lookup objects remain valid for the whole serialized VFS call.
  * Reclaim unused traversal objects only when the next traversal starts.
  */
-static vfs_inode_t *root_inode(void *context)
+static void prune_inodes(vfs_superblock_t *super)
 {
-	struct ext2_instance *fs = context;
+	struct ext2_instance *fs = super->private_data;
 	struct ext2_inode_info *opened = fs->inodes;
-	vfs_inode_t *root;
 
 	while (opened) {
 		struct ext2_inode_info *next = opened->next;
 
 		if (!opened->vfs_inode.references &&
-		    opened->vfs_inode.number != 2)
+		    &opened->vfs_inode != super->root)
 			evict_inode(&opened->vfs_inode);
 		opened = next;
 	}
-	if (ext2_get_inode(fs, 2, &root))
-		return 0;
-	return root;
 }
 
 static int lookup_inode(vfs_inode_t *directory, const char *name,
 			vfs_inode_t **result)
 {
-	struct ext2_inode_info *opened = directory->private_data;
+	struct ext2_instance *fs = ext2_inode_instance(directory);
 	ext2_dir_entry_t entry;
 	uint32_t length = 0;
 	int count;
@@ -179,12 +179,12 @@ static int lookup_inode(vfs_inode_t *directory, const char *name,
 			return VFS_ERR_INVALID;
 		length++;
 	}
-	count = ext2_scan_directory(opened->fs, directory->number, name, &entry, 1);
+	count = ext2_scan_directory(fs, directory->number, name, &entry, 1);
 	if (count < 0)
 		return VFS_ERR_IO;
 	if (!count)
 		return VFS_ERR_NOT_FOUND;
-	return ext2_get_inode(opened->fs, entry.inode, result);
+	return ext2_get_inode(fs, entry.inode, result);
 }
 
 static int create_file(vfs_inode_t *directory, const char *name,
@@ -222,7 +222,7 @@ static int open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file)
 	struct ext2_instance *fs = ext2_inode_instance(inode);
 	int error;
 
-	if ((flags & (VFS_WRITE | VFS_TRUNCATE)) && (fs->readonly || fs->failed))
+	if ((flags & (VFS_WRITE | VFS_TRUNCATE)) && (fs->vfs.readonly || fs->failed))
 		return VFS_ERR_READ_ONLY;
 	if (inode->type != VFS_INODE_REGULAR)
 		return VFS_ERR_ACCESS;
@@ -232,13 +232,12 @@ static int open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file)
 			return error;
 	}
 	file->inode = inode;
-	file->seekable = 1;
 	return 0;
 }
 
 /* Resolve this filesystem's relative path before preparing the handle. */
-static int open_file(void *context, const char *path, uint32_t flags,
-		     vfs_file_t *file)
+static int open_file(vfs_superblock_t *super, const char *path,
+		     uint32_t flags, vfs_file_t *file)
 {
 	vfs_inode_t *directory, *inode;
 	char name[VFS_PATH_MAX];
@@ -247,7 +246,7 @@ static int open_file(void *context, const char *path, uint32_t flags,
 
 	if (!path || *path != '/' || !file)
 		return VFS_ERR_INVALID;
-	directory = root_inode(context);
+	directory = super->root;
 	if (!directory)
 		return VFS_ERR_INVALID;
 	while (*path == '/')
@@ -285,8 +284,8 @@ int ext2_read_inode_contents(vfs_inode_t *inode, uint64_t offset,
 {
 	struct ext2_inode_info *info = inode->private_data;
 
-	return ext2_read_contents(info->fs, inode->size, info->block,
-				  offset, buffer, size);
+	return ext2_read_contents(ext2_inode_instance(inode), inode->size,
+				  info->block, offset, buffer, size);
 }
 
 static int32_t read_open(vfs_file_t *file, void *buffer, uint32_t size)
@@ -309,9 +308,7 @@ static int32_t write_open(vfs_file_t *file, const void *buffer, uint32_t size)
 
 struct ext2_instance *ext2_inode_instance(vfs_inode_t *inode)
 {
-	struct ext2_inode_info *info = inode->private_data;
-
-	return info->fs;
+	return inode->super->private_data;
 }
 
 int ext2_refresh_inode(struct ext2_instance *fs, uint32_t number)
@@ -324,7 +321,7 @@ int ext2_refresh_inode(struct ext2_instance *fs, uint32_t number)
 			continue;
 		if (ext2_read_disk_inode(fs, number, &disk)) {
 			fs->failed = 1;
-			fs->readonly = 1;
+			fs->vfs.readonly = 1;
 			return VFS_ERR_IO;
 		}
 		decode_inode(info, number, &disk);
@@ -337,13 +334,17 @@ int ext2_refresh_inode(struct ext2_instance *fs, uint32_t number)
 	return 0;
 }
 
-const vfs_operations_t ext2_operations = {
-	.root = root_inode,
+const struct vfs_super_operations ext2_super_operations = {
+	.sync = ext2_sync_instance,
+	.evict_inode = evict_inode,
+	.prune_inodes = prune_inodes,
+};
+
+const struct vfs_file_operations ext2_file_operations = {
 	.open = open_file,
 	.read = read_open,
 	.write = write_open,
-	.sync = ext2_sync_instance,
-	.truncate = ext2_resize_inode,
+	.seek = vfs_regular_seek,
 };
 
 /* Only for teardown of an unpublished mount with no live file handles. */

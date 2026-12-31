@@ -1,1 +1,1 @@
-obj-y += pci/
+obj-y += pci/ platform/ usb/

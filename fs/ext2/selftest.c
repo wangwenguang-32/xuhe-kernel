@@ -45,7 +45,7 @@ static int prepare(device_id_t device)
 	if (!block || !block->parent)
 		return VFS_ERR_INVALID;
 	if (test_fs)
-		return test_fs->device == device ? 0 : VFS_ERR_BUSY;
+		return test_fs->vfs.device == device ? 0 : VFS_ERR_BUSY;
 	/* This excludes the root device and every already-mounted filesystem. */
 	if (ext2_find_instance(device))
 		return VFS_ERR_BUSY;
@@ -85,6 +85,7 @@ static void cleanup_error(const char *operation, int error, int *result)
 int ext2_selftest(device_id_t device)
 {
 	vfs_file_t *a = 0, *b = 0, *c = 0;
+	vfs_stat_t by_path, by_handle;
 	vfs_inode_t *root;
 	const char *stage = "prepare";
 	uint64_t offsets[4], fanout, root_blocks_before;
@@ -103,7 +104,7 @@ int ext2_selftest(device_id_t device)
 	       device_id_major(device), device_id_minor(device));
 	EXPECT(prepare(device), 0);
 	prepared = 1;
-	CHECK(!test_fs->failed && !test_fs->readonly && !test_fs->orphans);
+	CHECK(!test_fs->failed && !test_fs->vfs.readonly && !test_fs->orphans);
 	block_size = test_fs->fs.block_size;
 	sectors_shift = test_fs->super.block_size + 1;
 	fanout = block_size / 4;
@@ -121,6 +122,12 @@ int ext2_selftest(device_id_t device)
 	file_created = 1;
 	EXPECT(vfs_write(a, "abc", 3), 3);
 	EXPECT(vfs_open(TEST_FILE, VFS_READ | VFS_WRITE, &b), 0);
+	EXPECT(vfs_stat(TEST_FILE, &by_path), 0);
+	EXPECT(vfs_fstat(b, &by_handle), 0);
+	CHECK(by_path.type == VFS_INODE_REGULAR && by_path.size == 3);
+	CHECK(by_path.device == device && by_path.rdev == DEVICE_ID_INVALID);
+	CHECK(by_path.number == by_handle.number && by_handle.size == 3);
+	CHECK(by_handle.links == 1 && by_handle.blocks == (block_size >> 9));
 	CHECK(a->inode == b->inode && a->position == 3 && b->position == 0);
 	EXPECT(vfs_read(b, data, 3), 3);
 	CHECK(data[0] == 'a' && data[1] == 'b' && data[2] == 'c');
@@ -175,7 +182,8 @@ int ext2_selftest(device_id_t device)
 	printf("[ext2 test] %s\n", stage);
 	position = a->position;
 	EXPECT(vfs_truncate(a, 2), 0);
-	CHECK(b->inode->size == 2 && a->position == position);
+	EXPECT(vfs_fstat(b, &by_handle), 0);
+	CHECK(by_handle.size == 2 && a->position == position);
 	EXPECT(vfs_seek(b, 2), 0);
 	EXPECT(vfs_read(b, data, 1), 0);
 	EXPECT(vfs_truncate(a, 65536), 0);
@@ -191,12 +199,18 @@ int ext2_selftest(device_id_t device)
 	printf("[ext2 test] %s\n", stage);
 	EXPECT(vfs_unlink(TEST_FILE), 0);
 	file_created = 0;
-	CHECK(a->inode->links == 0 && test_fs->orphans == 1);
+	EXPECT(vfs_stat(TEST_FILE, &by_path), VFS_ERR_NOT_FOUND);
+	EXPECT(vfs_fstat(a, &by_handle), 0);
+	CHECK(by_handle.links == 0 && test_fs->orphans == 1);
 	EXPECT(vfs_open(TEST_FILE, VFS_READ, &c), VFS_ERR_NOT_FOUND);
 	EXPECT(vfs_open(TEST_FILE, VFS_CREATE | VFS_WRITE, &c), 0);
 	file_created = 1;
 	CHECK(c->inode != a->inode);
 	EXPECT(vfs_write(c, "new", 3), 3);
+	EXPECT(vfs_stat(TEST_FILE, &by_path), 0);
+	EXPECT(vfs_fstat(a, &by_handle), 0);
+	CHECK(by_path.number != by_handle.number && by_path.size == 3);
+	CHECK(by_handle.links == 0 && by_handle.size == 65536);
 	EXPECT(vfs_seek(a, 0), 0);
 	EXPECT(vfs_read(a, data, 2), 2);
 	CHECK(data[0] == 'a' && data[1] == 'b');

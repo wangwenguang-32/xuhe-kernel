@@ -199,7 +199,9 @@ int tty_get_termios(tty_t *terminal, termios_t *attributes);
  * Unsupported flags/timers return CHAR_ERR_UNSUPPORTED without changing state.
  */
 int tty_set_termios(tty_t *terminal, const termios_t *attributes, int flush);
+int tty_register_driver(void);
 void tty_init(void);
+/* Publish tty1..tty6 and tty0 after driver registration and tty_init(). */
 int tty_register_device(void);
 void tty_handle_char(tty_t *terminal, int8_t c);
 /* Fixed terminals are zero-based internally; tty1 corresponds to index 0. */

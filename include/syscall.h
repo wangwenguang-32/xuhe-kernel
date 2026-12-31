@@ -10,12 +10,15 @@
 #define SYS_CLOSE 6
 #define SYS_WAITPID 7
 #define SYS_BRK 45
+#define SYS_STAT 106
+#define SYS_FSTAT 108
 #define SYS_SCHED_YIELD 158
 
 /* Xuhe Kernel-only wait-for-wakeup operation; NOT POSIX wait()/waitpid(). */
 #define SYS_XUHE_WAIT 0x10000
 /* Debug console: EBX=user buffer, ECX=length; bypasses VFS. */
 #define SYS_XUHE_CONSOLE_WRITE 0x10001
+#define SYS_ERR_NOT_IMPLEMENTED (-38)
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
@@ -32,6 +35,9 @@ struct syscall_frame {
 	uint32_t eip, cs, eflags, esp, ss;
 };
 int32_t sys_open(uint32_t user_path, uint32_t flags);
+/* EBX holds the path or fd. ECX points to the result in uapi/stat.h. */
+int32_t sys_stat(uint32_t user_path, uint32_t user_result);
+int32_t sys_fstat(uint32_t fd, uint32_t user_result);
 int32_t sys_read(uint32_t fd, uint32_t user_buffer, uint32_t count);
 int32_t sys_write(uint32_t fd, uint32_t user_buffer, uint32_t count);
 int32_t sys_close(uint32_t fd);

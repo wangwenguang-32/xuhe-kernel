@@ -1,1 +1,1 @@
-obj-y += pci.o driver.o
+obj-y += pci.o bus.o driver.o scan.o

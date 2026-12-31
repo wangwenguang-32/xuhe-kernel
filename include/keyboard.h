@@ -7,8 +7,7 @@
 extern "C" {
 #endif
 
-/* Initialize keyboard */
-void keyboard_init(void);
+int keyboard_register_driver(void);
 
 /* Keyboard interrupt handler */
 void keyboard_interrupt_handler(void);

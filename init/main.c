@@ -1,7 +1,6 @@
 #include <stdint.h>
 #include <printf.h>
 #include <apic.h>
-#include <keyboard.h>
 #include <memory.h>
 #include <multiboot2.h>
 #include <direct_map.h>
@@ -68,7 +67,8 @@ void main(uint32_t magic, uint32_t boot_info_physical)
 		boot_failure("Ext2 self-test");
 	if (apic_init_default())
 		boot_failure("APIC initialization");
-	keyboard_init();
+	if (platform_devices_init())
+		boot_failure("platform device initialization");
 	if (init_task())
 		boot_failure("idle/init task creation");
 	printf("[task] idle pid=0, init pid=1 created.\n");

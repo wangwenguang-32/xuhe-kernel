@@ -225,7 +225,7 @@ int ext2_create_node(vfs_inode_t *parent, const char *name,
 	int error;
 
 	*result = 0;
-	if (fs->readonly || fs->failed)
+	if (fs->vfs.readonly || fs->failed)
 		return VFS_ERR_READ_ONLY;
 	if (!name_length(name) || parent->type != VFS_INODE_DIRECTORY)
 		return VFS_ERR_INVALID;
@@ -295,7 +295,7 @@ int ext2_remove_node(vfs_inode_t *parent, const char *name, int directory)
 	uint32_t number = 0;
 	int error, orphan = 0;
 
-	if (fs->readonly || fs->failed)
+	if (fs->vfs.readonly || fs->failed)
 		return VFS_ERR_READ_ONLY;
 	if (!name_length(name) || parent->type != VFS_INODE_DIRECTORY)
 		return VFS_ERR_INVALID;

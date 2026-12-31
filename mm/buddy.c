@@ -71,8 +71,7 @@ static void release_block(struct physical_zone *zone, uint32_t pfn,
 }
 
 /* Decompose an exact range into aligned blocks, then merge its buddies. */
-void buddy_release_range(struct physical_zone *zone, uint32_t pfn,
-			 uint32_t count)
+void buddy_release_range(struct physical_zone *zone, uint32_t pfn, uint32_t count)
 {
 	while (count) {
 		unsigned int order = 0;

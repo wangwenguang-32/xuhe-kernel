@@ -9,8 +9,7 @@
 struct ext2_inode_info;
 struct ext2_instance {
 	struct ext2_inode_info *inodes;
-	device_id_t device;
-	uint32_t readonly;
+	vfs_superblock_t vfs;
 	uint32_t failed;
 	uint32_t orphans;
 	ext2_fs_t fs;
@@ -59,8 +58,9 @@ int ext2_create_node(vfs_inode_t *parent, const char *name,
 int ext2_remove_node(vfs_inode_t *parent, const char *name, int directory);
 struct ext2_instance *ext2_inode_instance(vfs_inode_t *inode);
 int ext2_refresh_inode(struct ext2_instance *fs, uint32_t number);
-int ext2_sync_instance(void *context);
+int ext2_sync_instance(vfs_superblock_t *super);
 struct ext2_instance *ext2_find_instance(device_id_t device);
-extern const vfs_operations_t ext2_operations;
+extern const struct vfs_super_operations ext2_super_operations;
+extern const struct vfs_file_operations ext2_file_operations;
 
 #endif

@@ -21,7 +21,7 @@ typedef struct AhciPort {
 } AhciPort;
 
 typedef struct AhciController {
-	PCIAddress addr;
+	pci_address addr;
 
 	uint32_t mmio_pa;
 	uint32_t mmio_size;
@@ -38,9 +38,10 @@ typedef AhciController ahci_controller_t;
 
 extern ahci_controller_t ahci;
 
-/* Register before PCI enumeration; probe is called by PCI driver matching. */
+/* Register the disk driver before the PCI controller can probe. */
 int ahci_register_driver(void);
-int ahci_probe(const struct pci_device *device);
+/* The PCI bus calls probe after matching the AHCI class and interface. */
+int ahci_probe(struct pci_device *device);
 
 int ahci_read_sector(uint64_t lba, uint32_t buf_pa);
 int ahci_read_sectors(uint64_t lba, uint32_t sector_count, uint32_t buf_pa);

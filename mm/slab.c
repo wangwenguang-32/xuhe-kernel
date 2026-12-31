@@ -39,8 +39,7 @@ static void slab_unlink(struct slab **head, struct slab *slab)
 		slab->next->previous = slab->previous;
 }
 
-int kmem_cache_init(struct kmem_cache *cache, const char *name, uint32_t size,
-		    uint32_t alignment)
+int kmem_cache_init(struct kmem_cache *cache, const char *name, uint32_t size, uint32_t alignment)
 {
 	uint32_t flags;
 

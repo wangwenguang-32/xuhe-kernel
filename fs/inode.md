@@ -112,25 +112,14 @@ The 128-byte disk layout is unchanged; supported metadata is updated by the
 new writable Ext2 paths. See ext2/README.md for feature and durability limits.
 
 RAMFS defaults to mode 0755 for directories and 0644 for regular files;
-DEVFS defaults to 0600. Ownership defaults to root. These are metadata only:
-permission enforcement and a common stat interface are not implemented.
+DEVFS defaults to 0600. Ownership defaults to root. The kernel exposes
+these fields through vfs_stat and vfs_fstat. Permission enforcement is pending.
 Without a filesystem timestamp update policy, RAMFS/DEVFS times remain zero.
 Their blocks field remains zero (no filesystem block accounting); Ext2 blocks
 is loaded from its on-disk allocated-sector count.
 
-## VFS source layout
-
-- `vfs/vfs.c`: permanent mount registry, path normalization and mount selection,
-  open file handle pool, read/write/seek/close, sync and initialization.
-- `vfs/inode.c`: component traversal, inode-based open/create, mkdir/unlink/
-  rmdir dispatch and inode reference get/put with last-reference eviction.
-- `vfs/vfs_internal.h`: private cross-file helpers and read-only mount views.
-  The mount array and its count remain static in vfs.c.
-- `vfs/Makefile`: registers both vfs.o and inode.o.
-
-This split preserves the public vfs.h interfaces and existing filesystem
-behavior. Inode get/put are internal handle-management helpers; lookup results
-retain their existing borrowed lifetime contract.
+See the [VFS source layout](vfs/README.md#source-layout) for the files that
+manage inode lifetimes, path traversal and open handles.
 
 ## Boot root selection
 

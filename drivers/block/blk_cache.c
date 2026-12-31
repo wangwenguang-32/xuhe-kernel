@@ -1,22 +1,14 @@
 #include <stdint.h>
-#include <printf.h>
 #include "block_internal.h"
 #include <physical_memory.h>
 #include <paging.h>
 #include <direct_map.h>
-#include <common.h>
-#include <block_device.h>
 
-
-
-#define BLK_CACHE_SIZE 128  // 缓存条目数
-
-
-// 哈希表大小（质数）
+#define BLK_CACHE_SIZE 128
 #define BLK_CACHE_HASH_SIZE 63
 
 // 缓存节点池
-blk_cache_node_t *blk_cache_pool;
+static blk_cache_node_t *blk_cache_pool;
 
 // 哈希表
 static blk_cache_node_t *blk_cache_hash[BLK_CACHE_HASH_SIZE];
@@ -43,6 +35,21 @@ static uint32_t blk_cache_hash_func(uint64_t lba)
 // LRU 链表操作
 // ========================
 
+static void blk_cache_lru_remove(blk_cache_node_t *node)
+{
+	if (node->lru_prev)
+		node->lru_prev->lru_next = node->lru_next;
+	else if (lru_head == node)
+		lru_head = node->lru_next;
+
+	if (node->lru_next)
+		node->lru_next->lru_prev = node->lru_prev;
+	else if (lru_tail == node)
+		lru_tail = node->lru_prev;
+	node->lru_prev = NULL;
+	node->lru_next = NULL;
+}
+
 /**
  * 将节点移到 LRU 链表头部（最近使用）
  */
@@ -50,20 +57,7 @@ static void blk_cache_lru_move_to_head(blk_cache_node_t *node)
 {
 	if (node == lru_head)
 		return;
-
-	// 从链表中移除
-	if (node->lru_prev) {
-		node->lru_prev->lru_next = node->lru_next;
-	} else {
-		/* An unlinked node has no predecessor. */
-	}
-
-	if (node->lru_next) {
-		node->lru_next->lru_prev = node->lru_prev;
-	} else {
-		if (node == lru_tail)
-			lru_tail = node->lru_prev;
-	}
+	blk_cache_lru_remove(node);
 
 	// 插入到头部
 	node->lru_prev = NULL;
@@ -103,7 +97,7 @@ static blk_cache_node_t *blk_cache_lru_get_evict_candidate(void)
 /**
  * 从哈希表中查找节点
  */
-blk_cache_node_t *blk_cache_hash_find(block_device_t *device, uint64_t lba)
+static blk_cache_node_t *blk_cache_hash_find(block_device_t *device, uint64_t lba)
 {
 	uint32_t hash_idx = blk_cache_hash_func(lba);
 	blk_cache_node_t *node = blk_cache_hash[hash_idx];
@@ -230,7 +224,7 @@ void blk_cache_put(blk_cache_node_t *node)
 }
 
 /**
- * 获取空闲缓存节点
+ * 写回一个脏扇区，失败时保留脏标记供下一次重试。
  */
 static int blk_cache_writeback_node(blk_cache_node_t *node)
 {
@@ -298,10 +292,8 @@ blk_cache_node_t *blk_cache_get_free(void)
 blk_cache_node_t *blk_cache_insert(blk_cache_node_t *node,
 				   block_device_t *device, uint64_t lba)
 {
-	if (!node) {
-		//printf("Cache full: cannot allocate node for LBA 0x%x\n", lba);
+	if (!node)
 		return NULL;
-	}
 
 	node->device = device;
 	node->lba = lba;
@@ -314,6 +306,33 @@ blk_cache_node_t *blk_cache_insert(blk_cache_node_t *node,
 	blk_cache_lru_move_to_head(node);
 
 	return node;
+}
+
+/* Never start I/O while holding the registration IRQ guard. A dirty or
+ * borrowed sector keeps the entire disk attached. Check before unlinking. */
+int blk_cache_forget_device(block_device_t *disk)
+{
+	if (!blk_cache_pool)
+		return 0;
+	for (uint32_t i = 0; i < BLK_CACHE_SIZE; i++) {
+		blk_cache_node_t *node = &blk_cache_pool[i];
+
+		if (node->valid && node->device == disk &&
+		    (node->dirty || node->ref_count))
+			return -1;
+	}
+	for (uint32_t i = 0; i < BLK_CACHE_SIZE; i++) {
+		blk_cache_node_t *node = &blk_cache_pool[i];
+
+		if (node->valid && node->device == disk) {
+			blk_cache_hash_remove(node);
+			blk_cache_lru_remove(node);
+			node->valid = 0;
+			node->device = NULL;
+			node->hash_next = NULL;
+		}
+	}
+	return 0;
 }
 
 /**

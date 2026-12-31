@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <keyboard.h>
+#include <platform.h>
 #include <io.h>
 #include <apic.h>
 #include <printf.h>
@@ -118,16 +119,9 @@ static void keyboard_send_command(uint8_t cmd)
 	outb(KEYBOARD_COMMAND_PORT, cmd);
 }
 
-/* Send data to keyboard */
-static void keyboard_send_data(uint8_t data)
+static int keyboard_probe(struct platform_device *device)
 {
-	keyboard_wait();
-	outb(KEYBOARD_DATA_PORT, data);
-}
-
-/* Initialize keyboard */
-void keyboard_init(void)
-{
+	(void)device;
 	/* Enable keyboard interrupt */
 	keyboard_send_command(0xAE); /* Enable first PS/2 port */
 
@@ -136,12 +130,25 @@ void keyboard_init(void)
 		inb(KEYBOARD_DATA_PORT);
 	}
 
-	ioapic_unmask_interrupt(IRQ_KEYBOARD);
-
 	/* Reset keyboard state */
 	keyboard_state = 0;
 	extended_scan = 0;
 	release_scan = 0;
+	return ioapic_unmask_interrupt(IRQ_KEYBOARD);
+}
+
+static const struct platform_driver keyboard_driver = {
+	.driver = {
+		.name = "i8042-keyboard",
+		.description = "PS/2 keyboard on the first controller port",
+		.bus = &platform_bus_type,
+	},
+	.probe = keyboard_probe,
+};
+
+int keyboard_register_driver(void)
+{
+	return platform_register_driver(&keyboard_driver);
 }
 
 /* Process scan code */

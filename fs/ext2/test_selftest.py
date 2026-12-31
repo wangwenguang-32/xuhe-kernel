@@ -31,6 +31,7 @@ def functions():
     prefix = 'typedef unsigned int uint32_t; typedef int int32_t; '
     prefix += 'typedef unsigned long long uint64_t; typedef unsigned char uint8_t; '
     prefix += 'typedef unsigned short uint16_t; typedef struct block block_device_t;'
+    prefix += 'typedef struct char_device char_device_t;'
     headers = ['include/device_id.h', 'include/vfs.h', 'include/ext2.h',
                'fs/ext2/ext2_internal.h', 'fs/vfs/vfs_internal.h']
     source = prefix + ''.join(clean((ROOT / p).read_text(encoding='utf-8')) for p in headers)
@@ -59,7 +60,7 @@ def preparation(actual):
         events, instances = [], {}
         device = {'parent': 0 if mode == 'whole-disk' else 1}
         if mode == 'mounted':
-            instances[3] = {'device': 3}
+            instances[3] = {'vfs': {'device': 3}}
         def lookup(path, out):
             assert text(path) == '/ext2-test'
             events.append('lookup')
@@ -76,7 +77,7 @@ def preparation(actual):
             events.append('mount')
             if mode == 'mount-error':
                 return -11
-            instances[number] = {'device': number}
+            instances[number] = {'vfs': {'device': number}}
             return 0
         runner = Runner(actual, {
             'blk_device_lookup': lambda _: 0 if mode == 'missing-device' else device,

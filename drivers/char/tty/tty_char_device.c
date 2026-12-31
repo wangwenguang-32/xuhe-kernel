@@ -1,4 +1,5 @@
 #include <char_device.h>
+#include <device.h>
 #include <tty.h>
 #include <irqflags.h>
 
@@ -31,36 +32,54 @@ static int32_t terminal_write(char_device_t *device, const void *buffer,
 	return result;
 }
 
+static const struct device_driver tty_driver = {
+	.name = "tty",
+	.description = "Virtual terminal driver",
+};
 static const char_operations_t operations = {
 	.read = terminal_read,
 	.write = terminal_write,
 };
-static char_device_t devices[TTY_COUNT];
-static char names[TTY_COUNT][5];
-static char_device_t active_device;
+struct tty_device {
+	struct device dev;
+	char_device_t cdev;
+	char name[5];
+};
+
+static struct tty_device devices[TTY_COUNT];
+static struct tty_device active_device;
+
+int tty_register_driver(void)
+{
+	return driver_register(&tty_driver);
+}
 
 int tty_register_device(void)
 {
-	uint32_t i;
 	int error;
 
 	if (!tty_get(0))
 		return CHAR_ERR_NO_DEVICE;
-	for (i = 0; i < TTY_COUNT; i++) {
-		names[i][0] = 't';
-		names[i][1] = 't';
-		names[i][2] = 'y';
-		names[i][3] = '1' + i;
-		names[i][4] = 0;
-		devices[i].name = names[i];
-		devices[i].operations = &operations;
-		devices[i].private_data = tty_get(i);
-		error = char_register(&devices[i]);
+	for (uint32_t i = 0; i < TTY_COUNT; i++) {
+		struct tty_device *tty = &devices[i];
+
+		tty->name[0] = 't';
+		tty->name[1] = 't';
+		tty->name[2] = 'y';
+		tty->name[3] = '1' + i;
+		tty->name[4] = 0;
+		tty->dev.name = tty->name;
+		tty->dev.driver = &tty_driver;
+		tty->cdev.owner = &tty->dev;
+		tty->cdev.operations = &operations;
+		tty->cdev.private_data = tty_get(i);
+		error = char_publish(&tty->cdev);
 		if (error)
 			return error;
 	}
-	active_device.name = "tty0";
-	active_device.operations = &operations;
-	error = char_register(&active_device);
-	return error;
+	active_device.dev.name = "tty0";
+	active_device.dev.driver = &tty_driver;
+	active_device.cdev.owner = &active_device.dev;
+	active_device.cdev.operations = &operations;
+	return char_publish(&active_device.cdev);
 }

@@ -1,8 +1,7 @@
 #ifndef LIST_H
 #define LIST_H
-typedef struct list_head {
-	struct list_head *next, *prev;
-} list_node_t;
+#include <container_of.h>
+#include <list_types.h>
 
 #define LIST_HEAD_INIT(name) {&(name), &(name)}
 
@@ -228,8 +227,7 @@ static inline void list_splice_tail_init(struct list_head *list,
 	}
 }
 
-#define list_entry(ptr, type, member)                                          \
-	({ (type *)((char *)ptr - ((char *)&(((type *)0)->member))); })
+#define list_entry(ptr, type, member) container_of(ptr, type, member)
 
 #define list_first_entry(ptr, type, member)                                    \
 	list_entry((ptr)->next, type, member)

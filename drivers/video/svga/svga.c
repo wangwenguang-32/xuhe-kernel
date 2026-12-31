@@ -289,23 +289,23 @@ void svga_fifo_update(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
 
 void svga_init()
 {
-	if (!PCI_FindDevice(PCI_VENDOR_ID_VMWARE, PCI_DEVICE_ID_SVGA2,
-			    &svga.pciAddr)) {
+	if (!pci_find_device(PCI_VENDOR_ID_VMWARE, PCI_DEVICE_ID_SVGA2,
+			     &svga.pciAddr)) {
 		//printf("No SVGA\n");
 		return;
 	}
 
-	uint16_t pci_command = PCI_GetCommand(&svga.pciAddr);
+	uint16_t pci_command = pci_get_command(&svga.pciAddr);
 	pci_command |=
 		PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER;
-	PCI_SetCommand(&svga.pciAddr, pci_command);
+	pci_set_command(&svga.pciAddr, pci_command);
 
-	svga.ioBase = PCI_GetBarAddr(&svga.pciAddr, 0);
-	svga.pfbMem = (uint8_t *)PCI_GetBarAddr(&svga.pciAddr, 1);
-	svga.pfifoMem = (uint32_t *)PCI_GetBarAddr(&svga.pciAddr, 2);
+	svga.ioBase = pci_get_bar_addr(&svga.pciAddr, 0);
+	svga.pfbMem = pci_get_bar_addr(&svga.pciAddr, 1);
+	svga.pfifoMem = pci_get_bar_addr(&svga.pciAddr, 2);
 	svga.vramSize = svga_read_reg(svga.ioBase, SVGA_REG_VRAM_SIZE);
-	svga.fbSize = PCI_GetBarSize(&svga.pciAddr, 1);
-	svga.fifoSize = PCI_GetBarSize(&svga.pciAddr, 2);
+	svga.fbSize = pci_get_bar_size(&svga.pciAddr, 1);
+	svga.fifoSize = pci_get_bar_size(&svga.pciAddr, 2);
 	svga.fbMem = (uint8_t *)iomap(svga.pfbMem, svga.fbSize);
 	svga.fifoMem = (uint32_t *)iomap(svga.pfifoMem, svga.fifoSize);
 	svga_write_reg(svga.ioBase, SVGA_REG_ID, SVGA_ID_2);

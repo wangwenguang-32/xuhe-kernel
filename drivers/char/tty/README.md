@@ -1,11 +1,13 @@
 # Fixed virtual terminals
 
-Six permanent tty_t objects are allocated statically; no heap allocation is
-needed. Each has independent read/write queues, termios defaults and a console
-index. tty_init initializes them once and preserves the boot display/queued
-input if called again. tty_register_device registers tty1 through tty6 using
-one operations table and separate private_data pointers. Device IDs remain
-automatically assigned; terminal numbers do not encode device minors.
+`tty_register_driver()` registers the shared driver during built-in driver
+initialization. Each of the six static tty_t objects has independent read/write
+queues, termios defaults and a console index. `tty_init()` initializes them once
+and preserves the boot display and queued input if called again.
+`tty_register_device()` then publishes tty1 through tty6 and tty0 using
+one driver descriptor, one operations table and a separate cdev.private_data
+pointer per interface. char_publish registers the owner and links its character
+interface. The character layer assigns device IDs independently of terminal numbers.
 
 - Alt+F1 through Alt+F6 selects the displayed terminal and keyboard destination.
 - /dev/tty1 through /dev/tty6 always access their corresponding fixed terminal.
@@ -124,4 +126,4 @@ For a kernel-side background-output check after driver initialization:
 
     char_device_t *device = char_device_find("tty2");
     if (device)
-        char_write(device->device_id, "Hello tty2\n", 11);
+        char_write_device(device, "Hello tty2\n", 11);

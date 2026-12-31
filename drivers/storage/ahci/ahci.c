@@ -199,16 +199,24 @@ static const block_operations_t ahci_block_operations = {
 	ahci_block_write,
 	0
 };
-static block_device_t ahci_block_device;
+static const struct device_driver ahci_disk_driver = {
+	.name = "ahci-disk",
+	.description = "AHCI SATA disks",
+};
+static struct device ahci_disk = {
+	.name = "sda",
+	.driver = &ahci_disk_driver,
+};
+static block_device_t ahci_block_device = {
+	.owner = &ahci_disk,
+	.sector_size = BLK_SECTOR_SIZE,
+	.operations = &ahci_block_operations,
+};
 static int ahci_register_block(void)
 {
-	if (!ahci_block_device.sectors) {
-		ahci_block_device.name = "sda";
+	if (!ahci_block_device.sectors)
 		ahci_block_device.sectors = ahci_get_disk_size();
-		ahci_block_device.sector_size = 512;
-		ahci_block_device.operations = &ahci_block_operations;
-	}
-	return ahci_block_device.sectors ? blk_register(&ahci_block_device)
+	return ahci_block_device.sectors ? blk_publish(&ahci_block_device)
 					 : -1;
 }
 
@@ -217,18 +225,18 @@ static int ahci_initialize_controller(void)
 	if (initialized)
 		return failed ? AHCI_ERR_CMD_FAILED : ahci_register_block();
 
-	if (PCI_Read32(&ahci.addr, 0x24) & 1U)
+	if (pci_read32(&ahci.addr, 0x24) & 1U)
 		return AHCI_ERR_MMIO_NOT_SET;
-	ahci.mmio_pa = (uint32_t)PCI_GetBarAddr(&ahci.addr, 5);
-	ahci.mmio_size = PCI_GetBarSize(&ahci.addr, 5);
+	ahci.mmio_pa = (uint32_t)pci_get_bar_addr(&ahci.addr, 5);
+	ahci.mmio_size = pci_get_bar_size(&ahci.addr, 5);
 	if (!ahci.mmio_pa || ahci.mmio_size < 0x180)
 		return AHCI_ERR_MMIO_NOT_SET;
 	ahci_mmio = (uint32_t *)iomap(ahci.mmio_pa, ahci.mmio_size);
 	if (!ahci_mmio)
 		return AHCI_ERR_NO_MEMORY;
-	uint16_t command = PCI_GetCommand(&ahci.addr) | PCI_CMD_MEM_SPACE |
+	uint16_t command = pci_get_command(&ahci.addr) | PCI_CMD_MEM_SPACE |
 			   PCI_CMD_BUS_MASTER | PCI_CMD_INT_DISABLE;
-	PCI_SetCommand(&ahci.addr, command);
+	pci_set_command(&ahci.addr, command);
 
 	ahci_mmio[AHCI_GHC / 4] =
 		(ahci_mmio[AHCI_GHC / 4] | (1U << 31)) & ~(1U << 1);
@@ -297,7 +305,7 @@ static int ahci_initialize_controller(void)
 /* This backend has one global controller/port. Never overwrite a live one. */
 static int controller_claimed;
 
-int ahci_probe(const struct pci_device *device)
+int ahci_probe(struct pci_device *device)
 {
 	if (!device || device->class_code != 1 || device->subclass != 6 ||
 	    device->programming_interface != 1 || (device->header_type & 0x7f))
@@ -306,6 +314,7 @@ int ahci_probe(const struct pci_device *device)
 		return AHCI_ERR_CONTROLLER_BUSY;
 	controller_claimed = 1;
 	ahci.addr = device->address;
+	ahci_disk.parent = &device->dev;
 	return ahci_initialize_controller();
 }
 
@@ -319,7 +328,11 @@ static const struct pci_device_id ahci_ids[] = {
 };
 
 static const struct pci_driver ahci_pci_driver = {
-	.name = "ahci",
+	.driver = {
+		.name = "ahci",
+		.description = "SATA AHCI controller",
+		.bus = &pci_bus_type,
+	},
 	.ids = ahci_ids,
 	.id_count = sizeof(ahci_ids) / sizeof(ahci_ids[0]),
 	.probe = ahci_probe,
@@ -327,6 +340,14 @@ static const struct pci_driver ahci_pci_driver = {
 
 int ahci_register_driver(void)
 {
+	int error;
+
+	if (!bus_registered(&pci_bus_type))
+		return DEVICE_ERR_INVALID;
+	/* Registering the controller can immediately probe an existing disk. */
+	error = driver_register(&ahci_disk_driver);
+	if (error)
+		return error;
 	return pci_register_driver(&ahci_pci_driver);
 }
 
@@ -443,9 +464,9 @@ static int ahci_execute_cmd(uint32_t slot, uint32_t command, uint64_t lba,
 	    result == AHCI_ERR_CMD_ERROR) {
 		/* Stop all controller bus mastering before callers reuse DMA data.
          * No automatic retry/reset: the port must not reuse an in-flight slot. */
-		PCI_SetCommand(&ahci.addr, PCI_GetCommand(&ahci.addr) &
+		pci_set_command(&ahci.addr, pci_get_command(&ahci.addr) &
 						   ~PCI_CMD_BUS_MASTER);
-		(void)PCI_GetCommand(&ahci.addr);
+		(void)pci_get_command(&ahci.addr);
 		failed = 1;
 	}
 	__asm__ volatile("" ::: "memory");

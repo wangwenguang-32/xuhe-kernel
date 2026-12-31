@@ -6,3 +6,5 @@
 *.img
 *.log
 *.sh
+
+document/

@@ -24,7 +24,7 @@ int ext2_read_block(struct ext2_instance *fs, uint32_t number, void *buffer)
 	if (number >= fs->super.blocks_count)
 		return -1;
 	uint32_t sectors = fs->fs.block_size >> 9;
-	return blk_read_id(fs->device, (uint64_t)number * sectors, buffer,
+	return blk_read_id(fs->vfs.device, (uint64_t)number * sectors, buffer,
 			   sectors);
 }
 /* Resolve direct, single, double and triple indirect pointers. Zero is a hole.
@@ -181,8 +181,11 @@ static struct ext2_instance *load_instance(device_id_t device, uint32_t flags)
 	struct ext2_instance *fs = (void *)kzalloc(sizeof(*fs));
 	if (!fs)
 		return 0;
-	fs->device = device;
-	fs->readonly = !!(flags & EXT2_MOUNT_READ_ONLY);
+	fs->vfs.device = device;
+	fs->vfs.private_data = fs;
+	fs->vfs.operations = &ext2_super_operations;
+	fs->vfs.file_ops = &ext2_file_operations;
+	fs->vfs.readonly = !!(flags & EXT2_MOUNT_READ_ONLY);
 	if (blk_read_id(device, 2, (uint8_t *)&fs->super, 2))
 		goto invalid;
 	ext2_superblock_t *sb = &fs->super;
@@ -196,7 +199,7 @@ static struct ext2_instance *load_instance(device_id_t device, uint32_t flags)
 	/* Writable support excludes journals, non-Linux inode tails and extensions
 	 * whose allocation or write semantics are not implemented here.
 	 */
-	if (!fs->readonly && (sb->creator_os != 0 ||
+	if (!fs->vfs.readonly && (sb->creator_os != 0 ||
 	    (sb->feature_compat & ~0x38U) || sb->fragment_size != sb->block_size ||
 	    (sb->revision_level && (sb->first_ino < 11 ||
 				    sb->first_ino > sb->inodes_count))))
@@ -204,6 +207,7 @@ static struct ext2_instance *load_instance(device_id_t device, uint32_t flags)
 	if (sb->inodes_count > 0x7fffffffU)
 		goto invalid;
 	fs->fs.block_size = 1024U << sb->block_size;
+	fs->vfs.block_size = fs->fs.block_size;
 	fs->fs.inode_size = sb->revision_level ? sb->inode_size : 128;
 	if (sb->first_data_block != (fs->fs.block_size == 1024 ? 1U : 0U) ||
 	    fs->fs.inode_size < 128 || fs->fs.inode_size > fs->fs.block_size ||
@@ -255,7 +259,7 @@ static struct ext2_instance *load_instance(device_id_t device, uint32_t flags)
 		if (!table || table >= sb->blocks_count ||
 		    table_blocks > sb->blocks_count - table)
 			goto invalid;
-		if (!fs->readonly) {
+		if (!fs->vfs.readonly) {
 			ext2_group_desc_t *gd = &fs->fs.group_descs[i];
 			uint32_t first = sb->first_data_block + i * sb->blocks_per_group;
 			uint32_t count = sb->blocks_count - first;
@@ -289,6 +293,9 @@ static struct ext2_instance *load_instance(device_id_t device, uint32_t flags)
 	if (ext2_read_disk_inode(fs, 2, &root) ||
 	    (root.mode & EXT2_TYPE_MASK) != EXT2_S_IFDIR)
 		goto invalid;
+	/* This instance retains its block ID for all subsequent I/O. */
+	if (blk_device_pin(disk))
+		goto invalid;
 	return fs;
 invalid:
 	kfree(fs->fs.group_descs);
@@ -299,10 +306,10 @@ struct ext2_instance *ext2_find_instance(device_id_t device)
 {
 	uint32_t i;
 
-	if (legacy && legacy->device == device)
+	if (legacy && legacy->vfs.device == device)
 		return legacy;
 	for (i = 0; i < instance_count; i++) {
-		if (instances[i]->device == device)
+		if (instances[i]->vfs.device == device)
 			return instances[i];
 	}
 	return 0;
@@ -312,10 +319,10 @@ int ext2_mount_flags(const char *path, device_id_t device, uint32_t flags)
 {
 	if (flags & ~EXT2_MOUNT_READ_ONLY)
 		return VFS_ERR_INVALID;
-	if (legacy && legacy->device == device)
+	if (legacy && legacy->vfs.device == device)
 		return VFS_ERR_BUSY;
 	for (uint32_t i = 0; i < instance_count; i++) {
-		if (instances[i]->device == device)
+		if (instances[i]->vfs.device == device)
 			return VFS_ERR_BUSY;
 	}
 	if (instance_count == MAX_EXT2_MOUNTS)
@@ -323,13 +330,13 @@ int ext2_mount_flags(const char *path, device_id_t device, uint32_t flags)
 	struct ext2_instance *fs = load_instance(device, flags);
 	if (!fs)
 		return -1;
-	vfs_inode_t *root;
-	int error = ext2_get_inode(fs, 2, &root);
+	int error = ext2_get_inode(fs, 2, &fs->vfs.root);
 
 	if (!error)
-		error = vfs_mount(path, &ext2_operations, fs);
+		error = vfs_mount(path, &fs->vfs);
 	if (error) {
 		ext2_release_inodes(fs);
+		blk_device_unpin(blk_device_lookup(device));
 		kfree(fs->fs.group_descs);
 		kfree(fs);
 		return error;
@@ -345,9 +352,9 @@ int ext2_mount(const char *path, device_id_t device)
 int ext2_init(device_id_t device)
 {
 	if (legacy)
-		return legacy->device == device ? 0 : -1;
+		return legacy->vfs.device == device ? 0 : -1;
 	for (uint32_t i = 0; i < instance_count; i++) {
-		if (instances[i]->device == device) {
+		if (instances[i]->vfs.device == device) {
 			legacy = instances[i];
 			return 0;
 		}
@@ -395,7 +402,7 @@ int ext2_write_inode(uint32_t number, ext2_inode_t *inode)
 
 	if (!legacy || !inode)
 		return VFS_ERR_INVALID;
-	if (legacy->readonly || legacy->failed)
+	if (legacy->vfs.readonly || legacy->failed)
 		return VFS_ERR_READ_ONLY;
 	tx = ext2_tx_begin(legacy);
 	if (!tx)
@@ -501,7 +508,7 @@ int ext2_delete(uint32_t parent, const char *name)
 
 int ext2_sync(void)
 {
-	return legacy ? ext2_sync_instance(legacy) : VFS_ERR_INVALID;
+	return legacy ? ext2_sync_instance(&legacy->vfs) : VFS_ERR_INVALID;
 }
 
 ext2_fs_t *ext2_get_fs(void)

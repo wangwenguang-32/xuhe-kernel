@@ -13,129 +13,49 @@ void vfs_inode_put(vfs_inode_t *inode)
 {
 	if (!inode || !inode->references)
 		return;
-	if (--inode->references == 0 && inode->evict)
-		inode->evict(inode);
+	if (--inode->references || inode == inode->super->root)
+		return;
+	if (inode->super->operations && inode->super->operations->evict_inode)
+		inode->super->operations->evict_inode(inode);
 }
 
-/* Resolve components inside the selected permanent mount. */
-static int walk_inode(const struct vfs_mount *mount, const char *path,
-		      int parent, vfs_inode_t **result, char *name)
+void vfs_begin_lookup(vfs_superblock_t *super)
 {
-	vfs_inode_t *inode = mount->ops->root(mount->context);
-	char component[VFS_PATH_MAX];
-	uint32_t length;
+	if (super->operations && super->operations->prune_inodes)
+		super->operations->prune_inodes(super);
+}
+
+void vfs_inode_stat(const vfs_inode_t *inode, vfs_stat_t *result)
+{
+	result->number = inode->number;
+	result->size = inode->size;
+	result->blocks = inode->blocks;
+	result->atime = inode->atime;
+	result->mtime = inode->mtime;
+	result->ctime = inode->ctime;
+	result->type = inode->type;
+	result->mode = inode->mode;
+	result->uid = inode->uid;
+	result->gid = inode->gid;
+	result->links = inode->links;
+	result->device = inode->super->device;
+	result->rdev = DEVICE_ID_INVALID;
+	if (inode->type == VFS_INODE_CHARACTER ||
+	    inode->type == VFS_INODE_BLOCK)
+		result->rdev = inode->i_rdev;
+}
+
+int vfs_stat(const char *path, vfs_stat_t *result)
+{
+	vfs_inode_t *inode;
 	int error;
-
-	if (!inode)
-		return VFS_ERR_INVALID;
-	while (*path == '/')
-		path++;
-	while (*path) {
-		length = 0;
-		while (*path && *path != '/')
-			component[length++] = *path++;
-		component[length] = 0;
-		while (*path == '/')
-			path++;
-		if (inode->type != VFS_INODE_DIRECTORY)
-			return VFS_ERR_NOT_DIRECTORY;
-		if (parent && !*path) {
-			for (length = 0; component[length]; length++)
-				name[length] = component[length];
-			name[length] = 0;
-			*result = inode;
-			return 0;
-		}
-		if (!inode->operations || !inode->operations->lookup)
-			return VFS_ERR_UNSUPPORTED;
-		error = inode->operations->lookup(inode, component, &inode);
-		if (error)
-			return error;
-	}
-	if (parent)
-		return VFS_ERR_BUSY;
-	*result = inode;
-	return 0;
-}
-
-/* Borrowed result: only valid during the current serialized VFS operation. */
-int vfs_lookup_path(const char *path, vfs_inode_t **result)
-{
-	char normalized[VFS_PATH_MAX];
-	const struct vfs_mount *mount;
 
 	if (!result)
 		return VFS_ERR_INVALID;
-	*result = 0;
-	if (vfs_normalize_path(path, normalized) < 0)
-		return VFS_ERR_INVALID;
-	mount = vfs_find_mount(normalized);
-	if (!mount)
-		return VFS_ERR_NOT_FOUND;
-	if (!mount->ops->root)
-		return VFS_ERR_UNSUPPORTED;
-	return walk_inode(mount, vfs_mount_relative(mount, normalized), 0,
-			  result, 0);
-}
-
-enum namespace_operation {
-	NAMESPACE_MKDIR,
-	NAMESPACE_UNLINK,
-	NAMESPACE_RMDIR
-};
-
-static int change_namespace(const char *path, enum namespace_operation op)
-{
-	char normalized[VFS_PATH_MAX], name[VFS_PATH_MAX];
-	vfs_inode_t *directory, *created;
-	const struct vfs_inode_operations *operations;
-	const struct vfs_mount *mount;
-	int error;
-
-	if (vfs_normalize_path(path, normalized) < 0)
-		return VFS_ERR_INVALID;
-	/* Protect mount roots and ancestors of mounted filesystems. */
-	if (op != NAMESPACE_MKDIR && vfs_mount_path_busy(normalized))
-		return VFS_ERR_BUSY;
-	mount = vfs_find_mount(normalized);
-	if (!mount)
-		return VFS_ERR_NOT_FOUND;
-	if (!mount->ops->root) {
-		if (op == NAMESPACE_MKDIR && mount->ops->mkdir)
-			return mount->ops->mkdir(mount->context,
-					 vfs_mount_relative(mount, normalized));
-		return VFS_ERR_UNSUPPORTED;
-	}
-	error = walk_inode(mount, vfs_mount_relative(mount, normalized), 1,
-			   &directory, name);
+	error = vfs_lookup_path(path, &inode);
 	if (error)
 		return error;
-	operations = directory->operations;
-	if (!operations)
-		return VFS_ERR_UNSUPPORTED;
-	if (op == NAMESPACE_MKDIR)
-		return operations->mkdir ? operations->mkdir(directory, name,
-							     &created) :
-					   VFS_ERR_UNSUPPORTED;
-	if (op == NAMESPACE_UNLINK)
-		return operations->unlink ? operations->unlink(directory, name) :
-					    VFS_ERR_UNSUPPORTED;
-	return operations->rmdir ? operations->rmdir(directory, name) :
-				   VFS_ERR_UNSUPPORTED;
+	/* Copy the borrowed inode before the next lookup can reclaim it. */
+	vfs_inode_stat(inode, result);
+	return 0;
 }
-
-int vfs_mkdir(const char *path)
-{
-	return change_namespace(path, NAMESPACE_MKDIR);
-}
-
-int vfs_unlink(const char *path)
-{
-	return change_namespace(path, NAMESPACE_UNLINK);
-}
-
-int vfs_rmdir(const char *path)
-{
-	return change_namespace(path, NAMESPACE_RMDIR);
-}
-

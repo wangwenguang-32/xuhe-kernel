@@ -1,147 +1,72 @@
-#include <char_device.h>
+#include "char_internal.h"
+#include "../../device_number.h"
+#include <device.h>
 #include <irqflags.h>
-#define MAX_CHAR_DEVICES 32U
-static char_device_t *devices[MAX_CHAR_DEVICES];
-static uint32_t count;
 
-static int equal_names(const char *a, const char *b)
+const struct device_class char_class = {.name = "char"};
+
+static int register_interface(char_device_t *dev, int publish_owner)
 {
-	while (*a && *a == *b) {
-		a++;
-		b++;
-	}
-	return *a == *b;
-}
-char_device_t *char_device_lookup(device_id_t id)
-{
-	uint32_t flags = local_irq_save();
-	char_device_t *result = 0;
-	for (uint32_t i = 0; i < count; i++)
-		if (devices[i]->device_id == id) {
-			result = devices[i];
-			break;
-		}
-	local_irq_restore(flags);
-	return result;
-}
-char_device_t *char_device_find(const char *name)
-{
+	struct device *owner;
+	const char *name;
+	struct device_number_plan plan;
 	uint32_t flags;
-	char_device_t *result = 0;
-	if (!name)
-		return 0;
+	int error = DEVICE_ERR_INVALID;
+
+	if (!dev || !dev->owner || !dev->operations ||
+	    (!dev->operations->read && !dev->operations->write))
+		return CHAR_ERR_INVALID;
+	owner = dev->owner;
+	name = dev->name ? dev->name : owner->name;
 	flags = local_irq_save();
-	for (uint32_t i = 0; i < count; i++)
-		if (equal_names(devices[i]->name, name)) {
-			result = devices[i];
-			break;
-		}
-	local_irq_restore(flags);
-	return result;
-}
-char_device_t *char_device_get(uint32_t index)
-{
-	uint32_t flags = local_irq_save();
-	char_device_t *result = index < count ? devices[index] : 0;
-	local_irq_restore(flags);
-	return result;
-}
-uint32_t char_device_count(void)
-{
-	uint32_t flags = local_irq_save(), result = count;
-	local_irq_restore(flags);
-	return result;
-}
-/* An operations table identifies a driver family within this registry. */
-static device_id_t allocate_device_id(const char_device_t *device)
-{
-	uint32_t major = 0, minor, i;
+	if (dev->device_id) {
+		if (char_device_registered(dev))
+			error = 0;
+		goto out;
+	}
+	if (dev->node.next || dev->node.prev || dev->region_node.next ||
+	    dev->region_node.prev || dev->users || !owner->driver)
+		goto out;
+	if (publish_owner) {
+		if (owner->state != DEVICE_NEW)
+			goto out;
+	} else if (!device_registered(owner) || owner->state != DEVICE_ACTIVE) {
+		goto out;
+	}
+	error = device_node_check_name(name);
+	if (error)
+		goto out;
+	error = char_prepare_id_locked(owner->driver, &plan);
+	if (error)
+		goto out;
 
-	for (i = 0; !major && i < count; i++)
-		if (devices[i]->operations == device->operations)
-			major = device_id_major(devices[i]->device_id);
-	if (!major) {
-		for (major = 1; major <= DEVICE_NUMBER_MAX; major++) {
-			for (i = 0; i < count; i++)
-				if (device_id_major(devices[i]->device_id) == major)
-					break;
-			if (i == count)
-				break;
-		}
+	/* No fallible operation remains after publishing a new owner. */
+	if (publish_owner) {
+		error = device_register(owner, &char_class);
+		if (error)
+			goto out;
 	}
-	if (major > DEVICE_NUMBER_MAX)
-		return DEVICE_ID_INVALID;
-	for (minor = 0; minor <= DEVICE_NUMBER_MAX; minor++) {
-		device_id_t id = device_id_make(major, minor);
-
-		for (i = 0; i < count; i++)
-			if (devices[i]->device_id == id)
-				break;
-		if (i == count)
-			return id;
-	}
-	return DEVICE_ID_INVALID;
-}
-
-int char_register(char_device_t *device)
-{
-	uint32_t flags;
-	device_id_t id;
-	if (!device || !device->name || !*device->name || !device->operations ||
-	    (!device->operations->read && !device->operations->write))
-		return CHAR_ERR_INVALID;
-	flags = local_irq_save();
-	for (uint32_t i = 0; i < count; i++) {
-		if (devices[i] == device) {
-			local_irq_restore(flags);
-			return 0;
-		}
-		if (equal_names(devices[i]->name, device->name)) {
-			local_irq_restore(flags);
-			return CHAR_ERR_EXISTS;
-		}
-	}
-	if (count == MAX_CHAR_DEVICES) {
-		local_irq_restore(flags);
-		return CHAR_ERR_NO_SPACE;
-	}
-	if (device->device_id != DEVICE_ID_INVALID) {
-		local_irq_restore(flags);
-		return CHAR_ERR_INVALID;
-	}
-	id = allocate_device_id(device);
-	if (!id) {
-		local_irq_restore(flags);
-		return CHAR_ERR_NO_SPACE;
-	}
-	device->device_id = id;
-	devices[count++] = device;
+	char_insert_locked(dev, name, &plan);
+out:
 	local_irq_restore(flags);
-	return 0;
-}
-int32_t char_read(device_id_t id, void *buffer, uint32_t size)
-{
-	char_device_t *device = char_device_lookup(id);
-	if (!device)
-		return CHAR_ERR_NO_DEVICE;
-	if (!size)
+	switch (error) {
+	case 0:
 		return 0;
-	if (!buffer || size > 0x7fffffffU)
+	case DEVICE_ERR_EXISTS:
+		return CHAR_ERR_EXISTS;
+	case DEVICE_ERR_NO_SPACE:
+		return CHAR_ERR_NO_SPACE;
+	default:
 		return CHAR_ERR_INVALID;
-	if (!device->operations->read)
-		return CHAR_ERR_UNSUPPORTED;
-	return device->operations->read(device, buffer, size);
+	}
 }
-int32_t char_write(device_id_t id, const void *buffer, uint32_t size)
+
+int char_register(char_device_t *dev)
 {
-	char_device_t *device = char_device_lookup(id);
-	if (!device)
-		return CHAR_ERR_NO_DEVICE;
-	if (!size)
-		return 0;
-	if (!buffer || size > 0x7fffffffU)
-		return CHAR_ERR_INVALID;
-	if (!device->operations->write)
-		return CHAR_ERR_UNSUPPORTED;
-	return device->operations->write(device, buffer, size);
+	return register_interface(dev, 0);
+}
+
+int char_publish(char_device_t *dev)
+{
+	return register_interface(dev, 1);
 }

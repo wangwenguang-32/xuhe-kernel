@@ -5,7 +5,6 @@
 
 typedef uint32_t gfp_t;
 
-/* Xuhe Kernel placement flags only: no sleeping, reclaim or migration semantics. */
 #define __GFP_HIGHMEM (1U << 0)
 #define __GFP_ZERO (1U << 1)
 #define __GFP_NOFALLBACK (1U << 2)

@@ -177,7 +177,7 @@ def main():
     prefix = 'typedef unsigned int uint32_t; typedef unsigned long long uint64_t; '
     prefix += 'typedef unsigned short uint16_t; typedef unsigned char uint8_t; '
     prefix += 'typedef struct ext2_inode ext2_inode_t; typedef struct vfs_inode vfs_inode_t; '
-    prefix += 'typedef struct super ext2_superblock_t; typedef struct group ext2_group_desc_t; '
+    prefix += 'typedef struct sb vfs_superblock_t; typedef struct super ext2_superblock_t; typedef struct group ext2_group_desc_t; '
     prefix += 'typedef struct entry ext2_dir_entry_t;'
     tree = c_parser.CParser().parse(prefix + source)
     functions = {f.decl.name: f for f in tree.ext if isinstance(f, A.FuncDef)}
@@ -350,7 +350,7 @@ def arithmetic_tests():
     prefix = 'typedef unsigned int uint32_t; typedef unsigned long long uint64_t; '
     prefix += 'typedef unsigned short uint16_t; typedef unsigned char uint8_t; '
     prefix += 'typedef struct inode ext2_inode_t; typedef struct vfs vfs_inode_t; '
-    prefix += 'typedef struct super ext2_superblock_t; typedef struct group ext2_group_desc_t;'
+    prefix += 'typedef struct sb vfs_superblock_t; typedef struct super ext2_superblock_t; typedef struct group ext2_group_desc_t;'
     tree = c_parser.CParser().parse(prefix + source)
     functions = {f.decl.name: f for f in tree.ext if isinstance(f, A.FuncDef)}
     class Expressions(A.NodeVisitor):

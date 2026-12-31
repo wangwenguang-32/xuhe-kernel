@@ -5,8 +5,8 @@ import sys
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'fs/vfs'))
-from test_devices import DeviceRunner, Pointer, unwrap, clean
+sys.path.insert(0, str(ROOT / 'fs/vfs/tests'))
+from vfs_runner import DeviceRunner, Pointer, unwrap, clean
 from pycparser import c_ast as A, c_parser
 
 FILES = ['include/apic.h', 'arch/apic/apic_internal.h', 'arch/apic/init.c',

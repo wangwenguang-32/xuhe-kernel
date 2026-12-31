@@ -12,9 +12,19 @@ struct ram_node {
 };
 
 static struct ram_node nodes[NODES];
-static struct ram_node root_node;
-static uint64_t next_number = 1;
+static uint64_t next_number = 2;
 static const struct vfs_inode_operations ramfs_inode_operations;
+static struct ram_node root_node = {
+	.inode = {
+		.super = &ramfs_superblock,
+		.number = 1,
+		.type = VFS_INODE_DIRECTORY,
+		.mode = 0755,
+		.links = 1,
+		.operations = &ramfs_inode_operations,
+		.private_data = &root_node,
+	},
+};
 
 static int equal(const char *a, const char *b)
 {
@@ -43,15 +53,7 @@ static void init_node(struct ram_node *node, uint32_t type)
 	node->inode.links = 1;
 	node->inode.operations = &ramfs_inode_operations;
 	node->inode.private_data = node;
-	node->inode.evict = evict_inode;
-}
-
-static vfs_inode_t *root_inode(void *context)
-{
-	(void)context;
-	if (!root_node.inode.number)
-		init_node(&root_node, VFS_INODE_DIRECTORY);
-	return &root_node.inode;
+	node->inode.super = &ramfs_superblock;
 }
 
 static int lookup(vfs_inode_t *directory, const char *name,
@@ -82,6 +84,8 @@ static int create_node(vfs_inode_t *directory, const char *name,
 	int error;
 
 	*result = 0;
+	if (directory->super->readonly)
+		return VFS_ERR_READ_ONLY;
 	while (name[length]) {
 		if (name[length] == '/' || length >= VFS_PATH_MAX - 1)
 			return VFS_ERR_INVALID;
@@ -167,13 +171,12 @@ static int open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file)
 		inode->size = 0;
 	}
 	file->inode = inode;
-	file->seekable = 1;
 	return 0;
 }
 
 /* Resolve this filesystem's relative path before preparing the handle. */
-static int open_file(void *context, const char *path, uint32_t flags,
-		     vfs_file_t *file)
+static int open_file(vfs_superblock_t *super, const char *path,
+		     uint32_t flags, vfs_file_t *file)
 {
 	vfs_inode_t *directory, *inode;
 	char name[VFS_PATH_MAX];
@@ -182,7 +185,7 @@ static int open_file(void *context, const char *path, uint32_t flags,
 
 	if (!path || *path != '/' || !file)
 		return VFS_ERR_INVALID;
-	directory = root_inode(context);
+	directory = super->root;
 	if (!directory)
 		return VFS_ERR_INVALID;
 	while (*path == '/')
@@ -260,9 +263,19 @@ static const struct vfs_inode_operations ramfs_inode_operations = {
 	.rmdir = rmdir_node,
 };
 
-const vfs_operations_t ramfs_operations = {
+static const struct vfs_super_operations ramfs_super_operations = {
+	.evict_inode = evict_inode,
+};
+
+static const struct vfs_file_operations ramfs_file_operations = {
+	.open = open_file,
 	.read = read_file,
 	.write = write_file,
-	.root = root_inode,
-	.open = open_file,
+	.seek = vfs_regular_seek,
+};
+
+vfs_superblock_t ramfs_superblock = {
+	.root = &root_node.inode,
+	.operations = &ramfs_super_operations,
+	.file_ops = &ramfs_file_operations,
 };

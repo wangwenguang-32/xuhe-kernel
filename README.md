@@ -15,7 +15,7 @@
 | 物理内存 | NORMAL/HIGHMEM 分区、伙伴系统、GFP 放置标志、物理页引用计数 | 低端内存上限 896 MiB；非 PAE 32 位分页 |
 | 内核内存 | 直接映射、slab、kmalloc/kzalloc、vmalloc、MMIO 映射、DMA 辅助接口、持久高端页映射 | GFP 标志尚无 Linux 的睡眠、回收、迁移语义 |
 | 用户内存 | VMA、brk、匿名页按需分配、栈向下扩展、fork 写时复制、用户缓冲区校验、退出时回收地址空间 | 尚无 mmap/munmap 系统调用、文件映射和 swap |
-| 设备框架 | PCI 枚举与驱动匹配、块/字符设备注册、自动分配设备号 | 当前存储驱动面向 Intel ICH9 AHCI |
+| 设备框架 | [统一设备模型](drivers/README.md)、PCI 枚举、Platform 键盘、USB ID 匹配、独立的字符与块设备号空间 | 启动期注册，USB 主机控制器和设备枚举尚未实现 |
 | 存储 | AHCI DMA 读写、块缓存、MBR 主分区视图与偏移转换 | 控制器 8086:2922、端口 0、单磁盘、512 字节逻辑扇区；轮询完成 |
 | 文件系统 | VFS、通用 inode、挂载点、打开文件句柄、DEVFS、RAMFS、Ext2 | Ext2 支持普通文件创建/读写/截断/删除、目录创建与删除；并非完整特性覆盖 |
 | 终端 | VGA 文本输出、键盘输入、6 个固定虚拟终端、输入编辑和回显 | Alt+F1～F6 切换；尚无 shell、PTY、作业控制和完整阻塞读 |
@@ -44,9 +44,10 @@ xuhe-kernel/
 │   └── memory/            # 页引用计数兼容接口
 ├── mm/                    # 伙伴系统、slab、分页、VMA 与内核映射
 ├── drivers/
-│   ├── bus/pci/           # PCI 配置空间、枚举与驱动匹配
+│   ├── core/              # 设备、驱动、总线、类别及父子关系
+│   ├── bus/               # PCI 枚举及 PCI、Platform、USB 匹配规则
 │   ├── block/             # 通用块设备、缓存与分区
-│   ├── char/              # 通用字符设备及 TTY
+│   ├── char/              # 通用字符设备、内存设备与 TTY
 │   ├── storage/ahci/      # AHCI 存储控制器
 │   ├── input/             # 键盘等输入设备
 │   └── video/             # VGA 等显示后端
@@ -199,7 +200,7 @@ boot
 - GRUB 的 `root`：定位包含 `/boot/kernel.bin` 的引导分区。
 - 内核参数 `root=/dev/sda2`：选择内核挂载为 `/` 的 Ext2 设备。
 
-内核先从块设备注册表中找到根设备，必要时扫描 MBR 主分区，然后挂载 Ext2。随后检查或创建 `/dev` 目录，将 DEVFS 挂载到 `/dev`；启动时不依赖已经存在的设备文件来寻找根分区。
+内核通过 `blk_device_find()` 在[块接口链表](drivers/block/blk_number.c)中查找根块设备，必要时扫描 MBR 主分区，然后用[块设备层](drivers/block/blk_number.c)分配的设备号挂载 Ext2。随后检查或创建 `/dev` 目录，将 DEVFS 挂载到 `/dev`。启动时无需通过设备文件查找根分区。
 
 当前要求恰好提供一个有效的 `root=/dev/<设备名>`，未提供或挂载失败会停止启动。尚不支持 `UUID=`、`PARTUUID=`、GPT 和扩展分区扫描。
 
@@ -235,10 +236,14 @@ GRUB Multiboot2
   → 启动位图分配页表，切换到正式内核页目录
   → 伙伴系统接管 NORMAL 和 HIGHMEM，停用启动位图
   → 建立内核映射窗口，启用高端页分配并初始化堆
-  → TTY 注册、PCI 枚举、AHCI 探测与磁盘注册
+  → 初始化 Platform、PCI、USB 总线
+  → 登记键盘、AHCI 磁盘与控制器、TTY 和内存字符设备驱动
+  → 发布终端和 null、zero、full 字符设备
+  → PCI 枚举、AHCI 探测与磁盘注册
   → Ext2 根文件系统与 /dev 挂载
   → 可选 Ext2 自测
-  → APIC、键盘、idle/init 与定时器初始化
+  → 初始化 APIC，通过 Platform 总线发布并探测 PS/2 键盘
+  → idle/init 与定时器初始化
   → 首次调度，init 进入用户态
 ```
 
@@ -280,7 +285,7 @@ init 中另有一个三页栈增长示例；在实际构建、启动并通过测
 
 ### 主机端源码回归
 
-安装测试依赖：
+PCI 模拟、设备核心和 DevFS 测试需要宿主机 Clang。Python 源码解释测试使用 pycparser。
 
 ```bash
 python -m pip install pycparser
@@ -291,17 +296,20 @@ python -m pip install pycparser
 | 覆盖内容 | 命令 |
 | --- | --- |
 | 用户栈增长、保护间隔、失败回滚、fork/COW 和系统调用用户复制 | `python mm/test_stack_growth.py` |
-| PCI 枚举与驱动匹配 | `python drivers/bus/pci/test_pci.py` |
+| 设备拓扑、分类、总线匹配与注册容量 | `python drivers/core/tests/run.py` |
+| PCI 枚举、驱动匹配、AHCI 地址交接和分区拓扑 | `python drivers/bus/pci/test_pci.py` |
 | APIC、定时器与调度 tick 边界 | `python arch/apic/test_apic.py` |
 | TTY 输入编辑、回显、流控与队列 | `python drivers/char/tty/test_line_discipline.py` |
 | 固定终端、屏幕、键盘与设备路由 | `python drivers/char/tty/test_terminals.py` |
-| VFS 设备分发、inode 与文件句柄引用 | `python fs/vfs/test_devices.py` |
-| RAMFS / Ext2 的打开路径与文件操作 | `python fs/vfs/test_open.py` |
+| VFS 设备分发、inode 与文件句柄引用 | `python fs/vfs/tests/run.py devices` |
+| RAMFS / Ext2 的打开路径与文件操作 | `python fs/vfs/tests/run.py open` |
 | Ext2 块映射、位图分配和目录记录算法 | `python fs/ext2/test_algorithms.py` |
 | Ext2 自测参数、目标检查与失败处理 | `python fs/ext2/test_selftest.py` |
 | 启动参数、分区命名、根文件系统和 /dev 初始化 | `python init/test_rootfs.py` |
 
 这些脚本解释执行实际 C 源码的 AST，并模拟分配器、硬件或 I/O 后端，不需要构建内核。它们无法代替编译链接、真实页表切换、`iret`、DMA 和客体磁盘一致性验证。
+
+安装 Clang 后，运行 `python fs/vfs/tests/run.py` 可一次检查文件系统类型注册、设备分发和文件打开流程。单独检查注册表可运行 `python fs/vfs/tests/run.py registry`。
 
 ### 客体 Ext2 自测
 

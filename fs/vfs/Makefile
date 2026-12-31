@@ -1,1 +1,1 @@
-obj-y += vfs.o inode.o
+obj-y += registry.o super.o mount.o path.o inode.o file.o

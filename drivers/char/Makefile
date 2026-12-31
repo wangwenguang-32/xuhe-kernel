@@ -1,1 +1,1 @@
-obj-y += core/ tty/
+obj-y += core/ tty/ mem/

@@ -52,7 +52,7 @@ struct ext2_transaction *ext2_tx_begin(struct ext2_instance *fs)
 {
 	struct ext2_transaction *tx;
 
-	if (fs->readonly || fs->failed)
+	if (fs->vfs.readonly || fs->failed)
 		return 0;
 	tx = (void *)kzalloc(sizeof(*tx));
 	if (tx)
@@ -137,7 +137,7 @@ static int raw_write(struct ext2_instance *fs, uint32_t block, const void *data)
 {
 	uint32_t sectors = fs->fs.block_size >> 9;
 
-	return blk_write_id(fs->device, (uint64_t)block * sectors, data, sectors);
+	return blk_write_id(fs->vfs.device, (uint64_t)block * sectors, data, sectors);
 }
 
 int ext2_tx_commit(struct ext2_transaction *tx)
@@ -162,7 +162,7 @@ int ext2_tx_commit(struct ext2_transaction *tx)
 		error = VFS_ERR_IO;
 	if (!error) {
 		((ext2_superblock_t *)(marker + 1024 % size))->state &= ~1U;
-		if (raw_write(fs, 1024 / size, marker) || blk_sync_id(fs->device))
+		if (raw_write(fs, 1024 / size, marker) || blk_sync_id(fs->vfs.device))
 			error = VFS_ERR_IO;
 	}
 	kfree(marker);
@@ -177,12 +177,12 @@ int ext2_tx_commit(struct ext2_transaction *tx)
 		if (raw_write(fs, tx->blocks[i].number, tx->blocks[i].data))
 			error = VFS_ERR_IO;
 	}
-	if (!error && blk_sync_id(fs->device))
+	if (!error && blk_sync_id(fs->vfs.device))
 		error = VFS_ERR_IO;
 	if (error) {
 		/* The disk/cache may now contain a partial update. No further writes. */
 		fs->failed = 1;
-		fs->readonly = 1;
+		fs->vfs.readonly = 1;
 	} else {
 		copy(&fs->super, super, sizeof(fs->super));
 		for (i = 0; i < fs->fs.groups_count; i++) {
@@ -479,18 +479,18 @@ int ext2_drop_blocks(struct ext2_transaction *tx, ext2_inode_t *inode)
 	return 0;
 }
 
-int ext2_sync_instance(void *context)
+int ext2_sync_instance(vfs_superblock_t *super)
 {
-	struct ext2_instance *fs = context;
+	struct ext2_instance *fs = super->private_data;
 	uint8_t *data;
 	uint32_t size = fs->fs.block_size;
 	int error = 0;
 
 	if (fs->failed)
 		return VFS_ERR_IO;
-	if (blk_sync_id(fs->device))
+	if (blk_sync_id(fs->vfs.device))
 		return VFS_ERR_IO;
-	if (fs->readonly || fs->orphans)
+	if (fs->vfs.readonly || fs->orphans)
 		return 0;
 	data = (void *)kmalloc(size);
 	if (!data)
@@ -499,7 +499,7 @@ int ext2_sync_instance(void *context)
 		error = VFS_ERR_IO;
 	else {
 		((ext2_superblock_t *)(data + 1024 % size))->state |= 1U;
-		if (raw_write(fs, 1024 / size, data) || blk_sync_id(fs->device))
+		if (raw_write(fs, 1024 / size, data) || blk_sync_id(fs->vfs.device))
 			error = VFS_ERR_IO;
 	}
 	kfree(data);
@@ -507,7 +507,7 @@ int ext2_sync_instance(void *context)
 		fs->super.state |= 1U;
 	else {
 		fs->failed = 1;
-		fs->readonly = 1;
+		fs->vfs.readonly = 1;
 	}
 	return error;
 }
@@ -520,7 +520,7 @@ int ext2_write_contents(vfs_inode_t *inode, uint64_t offset,
 	uint32_t copied = 0, block_size = fs->fs.block_size;
 	int error = 0;
 
-	if (fs->readonly || fs->failed)
+	if (fs->vfs.readonly || fs->failed)
 		return VFS_ERR_READ_ONLY;
 	if ((!buffer && size) || offset > 0x7fffffffU || size > 0x7fffffffU - offset)
 		return VFS_ERR_INVALID;
@@ -637,7 +637,7 @@ int ext2_resize_inode(vfs_inode_t *inode, uint64_t size)
 	uint8_t *data;
 	int error;
 
-	if (fs->readonly || fs->failed)
+	if (fs->vfs.readonly || fs->failed)
 		return VFS_ERR_READ_ONLY;
 	if (inode->type != VFS_INODE_REGULAR || size > 0x7fffffffU)
 		return VFS_ERR_INVALID;
@@ -701,7 +701,7 @@ int ext2_reap_inode(struct ext2_instance *fs, uint32_t number)
 	ext2_inode_t disk;
 	int error;
 
-	if (fs->readonly || fs->failed)
+	if (fs->vfs.readonly || fs->failed)
 		return VFS_ERR_READ_ONLY;
 	tx = ext2_tx_begin(fs);
 	if (!tx)

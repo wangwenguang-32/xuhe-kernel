@@ -1,4 +1,5 @@
 #include <syscall.h>
+#include <uapi/stat.h>
 #include <process.h>
 #include <vfs.h>
 #include <heap.h>
@@ -61,40 +62,103 @@ static int copy_user(uint32_t address, uint8_t *buffer, uint32_t size,
 	}
 	return 0;
 }
+
+/* Stop at the terminator even if the next user page is unmapped. */
+static int copy_user_path(uint32_t address, char path[VFS_PATH_MAX])
+{
+	uint32_t i;
+
+	if (!address)
+		return ERR_FAULT;
+	for (i = 0; i < VFS_PATH_MAX; i++, address++) {
+		if (address >= PAGE_OFFSET ||
+		    copy_user(address, (uint8_t *)&path[i], 1, 0))
+			return ERR_FAULT;
+		if (!path[i])
+			return 0;
+	}
+	return VFS_ERR_INVALID;
+}
+
 int32_t sys_open(uint32_t address, uint32_t flags)
 {
 	char path[VFS_PATH_MAX];
-	uint32_t fd, i;
+	vfs_file_t *file;
+	uint32_t fd;
+	int result;
+
 	if (!current)
 		return ERR_BAD_FD;
-	for (i = 0; i < sizeof(path); i++) {
-		if (address >= PAGE_OFFSET || i >= PAGE_OFFSET - address)
-			return ERR_FAULT;
-		uint32_t physical;
-		uint8_t *source;
-		if (user_page(address + i, 0, &physical))
-			return ERR_FAULT;
-		source = kmap_page(physical & ~4095U);
-		if (!source)
-			return ERR_FAULT;
-		path[i] = source[physical & 4095U];
-		kunmap_page(source);
-		if (!path[i])
-			break;
-	}
-	if (i == sizeof(path))
-		return VFS_ERR_INVALID;
+	result = copy_user_path(address, path);
+	if (result)
+		return result;
 	for (fd = 0; fd < TASK_MAX_FILES && current->files[fd]; fd++)
 		;
 	if (fd == TASK_MAX_FILES)
 		return VFS_ERR_NO_SPACE;
-	vfs_file_t *file;
-	int result = vfs_open(path, flags, &file);
+	result = vfs_open(path, flags, &file);
 	if (result)
 		return result;
 	current->files[fd] = file;
 	return fd;
 }
+
+_Static_assert(sizeof(struct xuhe_stat) == XUHE_STAT_SIZE, "stat ABI size");
+_Static_assert(VFS_INODE_REGULAR == XUHE_STAT_REGULAR &&
+		       VFS_INODE_DIRECTORY == XUHE_STAT_DIRECTORY &&
+		       VFS_INODE_CHARACTER == XUHE_STAT_CHARACTER &&
+		       VFS_INODE_BLOCK == XUHE_STAT_BLOCK,
+	       "stat ABI inode types");
+
+/* Remove the unused marker once the first stat handler calls this helper. */
+static int __attribute__((unused)) copy_stat_to_user(uint32_t address,
+						     const vfs_stat_t *info)
+{
+	struct xuhe_stat out;
+
+	if (user_range(address, sizeof(out), 1))
+		return ERR_FAULT;
+	out.st_ino = info->number;
+	out.st_size = info->size;
+	out.st_blocks = info->blocks;
+	out.st_atime = info->atime;
+	out.st_mtime = info->mtime;
+	out.st_ctime = info->ctime;
+	out.st_type = info->type;
+	out.st_mode = info->mode;
+	out.st_uid = info->uid;
+	out.st_gid = info->gid;
+	out.st_nlink = info->links;
+	out.st_dev = info->device;
+	out.st_rdev = info->rdev;
+	out.reserved = 0;
+	if (copy_user(address, (uint8_t *)&out, sizeof(out), 1))
+		return ERR_FAULT;
+	return 0;
+}
+
+int32_t sys_fstat(uint32_t fd, uint32_t address)
+{
+	/* TODO 1: Check current, fd bounds and the slot in that order.
+	 * Return ERR_BAD_FD for a missing handle. Use vfs_fstat() with a
+	 * local vfs_stat_t. Only call copy_stat_to_user() on success.
+	 */
+	(void)fd;
+	(void)address;
+	return SYS_ERR_NOT_IMPLEMENTED;
+}
+
+int32_t sys_stat(uint32_t user_path, uint32_t address)
+{
+	/* TODO 2: Copy the path with copy_user_path() into a VFS_PATH_MAX
+	 * kernel buffer. Query vfs_stat() and return copy_stat_to_user()
+	 * on success. Propagate each error without opening the path.
+	 */
+	(void)user_path;
+	(void)address;
+	return SYS_ERR_NOT_IMPLEMENTED;
+}
+
 static int32_t file_io(uint32_t fd, uint32_t address, uint32_t count, int write)
 {
 	if (!current || fd >= TASK_MAX_FILES || !current->files[fd])

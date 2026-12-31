@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <common.h>
+#include <device.h>
 
 #define PCI_ADDR 0xCF8
 #define PCI_DATA 0xCFC
@@ -19,7 +20,7 @@
 #define PCI_CMD_SERR_ENABLE (1 << 8)   // 8: SERR 系统错误使能
 #define PCI_CMD_INT_DISABLE (1 << 10)  // 10: 中断禁用（1=禁用）
 
-typedef union PCIConfigSpace {
+typedef union pci_config_space {
 	uint32_t words[16];
 	struct {
 		uint16_t vendorId;
@@ -46,26 +47,27 @@ typedef union PCIConfigSpace {
 		uint8_t minGrant;
 		uint8_t maxLatency;
 	};
-} __attribute__((__packed__)) PCIConfigSpace;
+} __attribute__((__packed__)) pci_config_space;
 
-typedef struct PCIAddress {
+typedef struct pci_address {
 	uint8_t bus, device, function;
-} PCIAddress;
+} pci_address;
 
-typedef struct PCIScanState {
+typedef struct pci_scan_state {
 	uint16_t vendorId;
 	uint16_t deviceId;
-	PCIAddress nextAddr;
-	PCIAddress addr;
-} PCIScanState;
+	pci_address nextAddr;
+	pci_address addr;
+} pci_scan_state;
 
 #define PCI_ANY_ID 0xffffU
 #define PCI_CLASS_AHCI 0x010601U
 
-struct pci_driver;
+extern const struct bus_type pci_bus_type;
 
 struct pci_device {
-	PCIAddress address;
+	struct device dev;
+	pci_address address;
 	uint16_t vendor_id;
 	uint16_t device_id;
 	uint8_t revision;
@@ -73,45 +75,45 @@ struct pci_device {
 	uint8_t subclass;
 	uint8_t class_code;
 	uint8_t header_type;
-	const struct pci_driver *driver;
-	int probe_error;
 };
 
 struct pci_device_id {
 	uint16_t vendor_id;
 	uint16_t device_id;
-	uint32_t class_code; /* class:subclass:programming-interface */
+	uint32_t class_code;
 	uint32_t class_mask;
 };
 
 struct pci_driver {
-	const char *name;
+	struct device_driver driver;
 	const struct pci_device_id *ids;
 	uint32_t id_count;
-	int (*probe)(const struct pci_device *device);
+	int (*probe)(struct pci_device *device);
 };
 
-/* Boot-only UP registration: register static drivers before pci_init.
- * Device records and bound-driver tables live for the kernel lifetime.
- * No hotplug, unregister or additional PCI segments are supported.
- */
+/* Initialize the bus before registering drivers or scanning hardware.
+ * Drivers may register on either side of the scan. Set driver.bus to
+ * &pci_bus_type and inspect pci_device.dev for the binding result. */
+int pci_bus_init(void);
 int pci_register_driver(const struct pci_driver *driver);
-int pci_init(void);
+/* Enumerate once during boot. A completed scan can be called again safely. */
+int pci_scan_devices(void);
 uint32_t pci_get_device_count(void);
 const struct pci_device *pci_get_device(uint32_t index);
 
-uint32_t PCI_Read32(PCIAddress *addr, uint8_t offset);
-uint32_t PCI_Read16(PCIAddress *addr, uint8_t offset);
-uint32_t PCI_Read8(PCIAddress *addr, uint8_t offset);
-void PCI_Write32(PCIAddress *addr, uint8_t offset, uint32_t value);
-void PCI_Write16(PCIAddress *addr, uint8_t offset, uint32_t value);
-void PCI_Write8(PCIAddress *addr, uint8_t offset, uint32_t value);
-/* Legacy discovery helpers; initialize PCIScanState to zero before scanning. */
-bool PCI_ScanDevice(PCIScanState *state);
-bool PCI_FindDevice(uint16_t vendorId, uint16_t deviceId, PCIAddress *addrOut);
-uint32_t PCI_GetBarAddr(PCIAddress *addr, uint32_t index);
-uint32_t PCI_GetBarSize(PCIAddress *addr, uint32_t index);
-void PCI_SetCommand(PCIAddress *addr, uint16_t command);
-uint16_t PCI_GetCommand(PCIAddress *addr);
+uint32_t pci_read32(pci_address *addr, uint8_t offset);
+uint32_t pci_read16(pci_address *addr, uint8_t offset);
+uint32_t pci_read8(pci_address *addr, uint8_t offset);
+void pci_write32(pci_address *addr, uint8_t offset, uint32_t value);
+void pci_write16(pci_address *addr, uint8_t offset, uint32_t value);
+void pci_write8(pci_address *addr, uint8_t offset, uint32_t value);
+/* Raw configuration-space iterator for callers such as SVGA.
+ * Does not publish devices or change the PCI registry. */
+bool pci_scan_device(pci_scan_state *state);
+bool pci_find_device(uint16_t vendorId, uint16_t deviceId, pci_address *addrOut);
+uint32_t pci_get_bar_addr(pci_address *addr, uint32_t index);
+uint32_t pci_get_bar_size(pci_address *addr, uint32_t index);
+void pci_set_command(pci_address *addr, uint16_t command);
+uint16_t pci_get_command(pci_address *addr);
 
 #endif

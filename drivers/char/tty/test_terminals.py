@@ -153,40 +153,43 @@ def device_tests(video, screens):
     actual, _, _ = parse(ROOT / 'drivers/char/tty/tty_char_device.c')
     from test_line_discipline import build_core
     core, _, terminals, _ = build_core(video)
-    devices = Objects([{'private_data': 0} for _ in range(6)])
-    alias = {'private_data': 0}
+    def terminal():
+        return {'dev': {}, 'name': Pointer([0] * 5, bits=8), 'cdev': {'private_data': 0}}
+    devices = Objects([terminal() for _ in range(6)])
+    alias = terminal()
     registered = []
     def register(device):
         device = unwrap(device)
         if device not in registered:
             registered.append(device)
         return 0
-    state = {'TTY_COUNT': 6, 'devices': devices, 'names': Objects([Pointer([0] * 5, bits=8) for _ in range(6)]),
-             'active_device': alias, 'operations': {}, 'CHAR_ERR_NO_DEVICE': -2,
+    state = {'TTY_COUNT': 6, 'devices': devices,
+             'active_device': alias, 'operations': {}, 'tty_driver': {}, 'CHAR_ERR_NO_DEVICE': -2,
              'CHAR_ERR_UNSUPPORTED': -3, 'CHAR_ERR_AGAIN': -4}
     io = {'local_irq_save': lambda: 0, 'local_irq_restore': lambda _: None,
           'tty_get': lambda i: terminals[i], 'tty_active': lambda: terminals[video.constants['active_console']],
-          'char_register': register,
+          'char_publish': register,
           'tty_read': lambda tty, buf, count: core.call('tty_read', [unwrap(tty), buf, count]),
           'tty_write': lambda tty, buf, count: core.call('tty_write', [unwrap(tty), buf, count])}
     runner = Runner(actual, io, state)
     assert runner.call('tty_register_device', []) == 0
-    assert [text(d['name']) for d in registered] == ['tty1', 'tty2', 'tty3', 'tty4', 'tty5', 'tty6', 'tty0']
+    assert [text(unwrap(d['owner'])['name']) for d in registered] == ['tty1', 'tty2', 'tty3', 'tty4', 'tty5', 'tty6', 'tty0']
+    assert all(unwrap(unwrap(d['owner'])['driver']) is state['tty_driver'] for d in registered)
     assert runner.call('tty_register_device', []) == 0 and len(registered) == 7
     video.call('vga_console_switch', [0])
-    assert runner.call('terminal_write', [devices[1], pointer('D'), 1]) == 1
+    assert runner.call('terminal_write', [devices[1]['cdev'], pointer('D'), 1]) == 1
     assert screens[1]['cells'][2] == 0x744 and video.constants['active_console'] == 0
-    assert runner.call('terminal_write', [alias, pointer('E'), 1]) == 1
+    assert runner.call('terminal_write', [alias['cdev'], pointer('E'), 1]) == 1
     assert screens[0]['cells'][1] == 0x745
     video.call('vga_console_switch', [5])
-    assert runner.call('terminal_write', [alias, pointer('F'), 1]) == 1
+    assert runner.call('terminal_write', [alias['cdev'], pointer('F'), 1]) == 1
     assert screens[5]['cells'][0] == 0x746
     core.call('tty_handle_char', [terminals[0], ord('a')])
     core.call('tty_handle_char', [terminals[0], 10])
     core.call('tty_handle_char', [terminals[1], ord('b')])
     out = Pointer([0] * 8, bits=8)
-    assert runner.call('terminal_read', [devices[1], out, 8]) == -4
-    assert runner.call('terminal_read', [devices[0], out, 8]) == 2
+    assert runner.call('terminal_read', [devices[1]['cdev'], out, 8]) == -4
+    assert runner.call('terminal_read', [devices[0]['cdev'], out, 8]) == 2
     assert out[0] == ord('a') and out[1] == 10
     assert terminals[1]['edit_length'] == 1
     print('TTY devices: six fixed bindings, tty0 routing, independent canonical input and repeat registration passed')
@@ -214,6 +217,16 @@ def initialization_tests(video):
 def keyboard_tests(video):
     actual, constants, tree = parse(ROOT / 'drivers/input/keyboard/keyboard.c')
     constants.update({'TTY_COUNT': 6, 'keyboard_state': 0, 'extended_scan': 0, 'release_scan': 0})
+    constants['IRQ_KEYBOARD'] = 1
+    for result in (0, -1):
+        events = []
+        probe = Runner(actual, {
+            'keyboard_send_command': lambda command: events.append(('command', command)),
+            'inb': lambda port: 0,
+            'ioapic_unmask_interrupt': lambda irq: events.append(('unmask', irq)) or result,
+        }, constants)
+        assert probe.call('keyboard_probe', [{}]) == result
+        assert events == [('command', 0xae), ('unmask', 1)]
     received = []
     runner = Runner(actual, {'tty_switch': lambda i: video.call('vga_console_switch', [i]),
                             'tty_active': lambda: video.constants['active_console'],
