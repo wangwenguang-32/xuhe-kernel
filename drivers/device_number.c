@@ -182,7 +182,6 @@ uint32_t device_region_available(struct device_number_space *space,
 	return available;
 }
 
-/* Preparation only borrows an existing reservation until commit. */
 int device_number_prepare_locked(struct device_number_space *space,
 				 const struct device_driver *driver,
 				 struct device_number_plan *plan)

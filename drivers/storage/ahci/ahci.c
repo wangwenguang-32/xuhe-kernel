@@ -347,12 +347,12 @@ int ahci_register_driver(void)
 		return DEVICE_ERR_INVALID;
 	/* PCI registration may immediately probe the disk and publish sda. */
 	if (!driver_registered(&ahci_disk_driver)) {
-		if (!blk_reserve_region(&ahci_disk_driver, 0, 0,
-					1U + MBR_PARTITION_COUNT))
+		if (!blk_device_region_reserve(&ahci_disk_driver, 0, 0,
+					       1U + MBR_PARTITION_COUNT))
 			return DEVICE_ERR_NO_SPACE;
 		error = driver_register(&ahci_disk_driver);
 		if (error) {
-			blk_release_region(&ahci_disk_driver);
+			blk_device_region_release(&ahci_disk_driver);
 			return error;
 		}
 	}

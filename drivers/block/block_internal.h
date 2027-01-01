@@ -5,12 +5,16 @@
 struct device_number_plan;
 
 int blk_device_registered(const block_device_t *dev);
-int blk_prepare_id_locked(const struct device_driver *driver,
-			  struct device_number_plan *plan);
-void blk_insert_locked(block_device_t *dev, const char *name,
-		       const struct device_number_plan *plan);
+uint32_t blk_device_region_available(const struct device_driver *driver);
 
-uint32_t blk_region_available(const struct device_driver *driver);
+/* Disable local interrupts for _locked calls and across prepare/commit. */
+int blk_device_registered_locked(const block_device_t *dev);
+int blk_registry_prepare_locked(const struct device_driver *driver,
+				struct device_number_plan *plan);
+void blk_registry_commit_locked(block_device_t *dev, const char *name,
+				const struct device_number_plan *plan);
+void blk_registry_remove_locked(block_device_t *dev);
+int blk_has_partitions_locked(const block_device_t *disk);
 
 /* blk_io.c */
 int blk_zero_device(block_device_t *device, uint64_t lba, uint32_t count);

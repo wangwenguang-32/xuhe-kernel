@@ -50,12 +50,12 @@ int ramdisk_register_driver(void)
 
 	if (driver_registered(&ram_driver))
 		return 0;
-	if (!blk_reserve_region(&ram_driver, 0, 0, 2))
+	if (!blk_device_region_reserve(&ram_driver, 0, 0, 2))
 		return DEVICE_ERR_NO_SPACE;
 
 	error = driver_register(&ram_driver);
 	if (error)
-		blk_release_region(&ram_driver);
+		blk_device_region_release(&ram_driver);
 	return error;
 }
 

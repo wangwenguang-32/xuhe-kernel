@@ -21,14 +21,14 @@ def main():
                  "fs/devfs/test_readdir.c", "fs/devfs/devfs.c", "fs/ramfs/ramfs.c",
                  "fs/vfs/tests/host/slab.c", *sorted((ROOT / "fs/vfs").glob("*.c")),
                  "drivers/char/mem/memdev.c",
-                 "drivers/block/blk_number.c",
+                 "drivers/block/blk_registry.c",
                  "drivers/block/blk_device.c", "drivers/block/blk_io.c",
                  "fs/vfs/tests/host/blk_cache.c",
                  "drivers/device_number.c",
                  "drivers/core/driver.c", "drivers/core/device.c",
                  "drivers/core/bus.c", "drivers/core/class.c",
                  "drivers/bus/usb/usb.c",
-                 "drivers/char/core/char_number.c",
+                 "drivers/char/core/char_registry.c",
                  "drivers/char/core/char_device.c", "drivers/char/core/char_io.c",
                  "-o", exe]
         if subprocess.run(build, cwd=ROOT).returncode:

@@ -1,7 +1,7 @@
 # 从设备注册到 /dev 读写
 
 先看 [demo.c](demo.c) 的 `main()`，再看 [byte.c](byte.c) 和 [ramdisk.c](ramdisk.c)。
-示例先调用 `char_number_init()` 和 `blk_number_init()`，再让两个驱动分别预留号段。两个驱动各自持有设备对象和访问接口。测试程序负责挂载文件系统，驱动无需认识路径、inode 或文件描述符。
+示例先调用 `char_registry_init()` 和 `blk_registry_init()`，再让两个驱动分别预留号段。两个驱动各自持有设备对象和访问接口。测试程序负责挂载文件系统，驱动无需认识路径、inode 或文件描述符。
 
 在仓库根目录运行以下命令，需要 Python 和 Clang。
 
@@ -129,7 +129,7 @@ controller   struct device
 2. 实现 `byte_read()` 和 `byte_write()`。第一个参数指明本次操作的实例，
    通过 `device->private_data` 取回它的状态。
 3. 创建共享的 `static const struct device_driver` 和 `static const char_operations_t`。
-4. 在 `byte_register_driver()` 中调用 `char_reserve_region()` 预留两个设备号，然后调用 `driver_register(&byte_driver)`，登记失败时释放号段。
+4. 在 `byte_register_driver()` 中调用 `char_device_region_reserve()` 预留两个设备号，然后调用 `driver_register(&byte_driver)`，登记失败时释放号段。
 5. 在 `byte_register_devices()` 中发布实例。设置 `dev.name`、`dev.driver`，再把 `cdev.owner` 指向 `dev`。
    填好 `cdev.private_data` 和 `cdev.operations`，调用 `char_publish(&byte->cdev)` 并检查返回值。
 

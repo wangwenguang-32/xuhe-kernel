@@ -83,8 +83,8 @@ static void check_explicit_registration(void)
 	assert(char_publish(&port) == CHAR_ERR_INVALID);
 	assert(blk_publish(&disk) < 0);
 	assert(!device_count() && !port.device_id && !disk.device_id);
-	assert(char_reserve_region(&stream, 0, 0, 1));
-	assert(blk_reserve_region(&storage, 0, 0, 1));
+	assert(char_device_region_reserve(&stream, 0, 0, 1));
+	assert(blk_device_region_reserve(&storage, 0, 0, 1));
 	assert(!char_publish(&port) && !blk_publish(&disk));
 	assert(port.device_id == device_id_make(1, 0));
 	assert(disk.device_id == device_id_make(1, 0));
@@ -131,7 +131,7 @@ static void check_drivers(void)
 	b.owner->name = "b";
 	assert(char_publish(&b) == CHAR_ERR_INVALID);
 	assert(!driver_register(&stream));
-	assert(char_reserve_region(&stream, 0, 0, 2));
+	assert(char_device_region_reserve(&stream, 0, 0, 2));
 	b.owner->bus = &usb_bus_type;
 	b.owner->driver = &stream;
 	assert(char_publish(&b) == CHAR_ERR_INVALID);
@@ -154,7 +154,7 @@ static void check_drivers(void)
 	assert(!b.owner->driver_node.next && !b.owner->driver_node.prev);
 	b.device_id = 0;
 	assert(!driver_register(&other));
-	assert(char_reserve_region(&other, 0, 0, 1));
+	assert(char_device_region_reserve(&other, 0, 0, 1));
 	b.owner->driver = &other;
 	assert(char_publish(&b) == 0);
 	/* Same operations, different drivers. */
@@ -230,8 +230,8 @@ static void check_driver_registry(void)
 	assert(!device_get_by_driver(&same_name, 0));
 
 	/* A registered descriptor with an identical name is not interchangeable. */
-	assert(char_reserve_region(&same_name, 0, 0, 1));
-	assert(char_reserve_region(&stream, 0, 0, 2));
+	assert(char_device_region_reserve(&same_name, 0, 0, 1));
+	assert(char_device_region_reserve(&stream, 0, 0, 2));
 	assert(!driver_registered(&same_name));
 	assert(char_publish(&first) == CHAR_ERR_INVALID);
 	assert(!first.device_id && first_owner.state == DEVICE_NEW);
@@ -289,27 +289,27 @@ static void check_regions(void)
 	device_id_t base = device_id_make(7, 65533);
 	char_device_t copy;
 
-	assert(!char_reserve_region(&stream, 0, 0, MAX_CHAR_DEVICES + 1));
-	assert(!char_reserve_region(NULL, 1, 0, 1));
-	assert(!char_reserve_region(&stream, 65536, 0, 1));
-	assert(!char_reserve_region(&stream, 1, 65536, 1));
-	assert(!char_reserve_region(&stream, 1, 0, 0));
-	assert(!char_reserve_region(&stream, 1, 65535, 2));
-	assert(!char_reserve_region(&stream, 1, 1, UINT32_MAX));
-	assert(char_reserve_region(&stream, 7, 65533, 3) == base);
-	assert(!char_reserve_region(&stream, 7, 65533, 3));
-	assert(!char_reserve_region(&stream, 8, 0, 1));
-	assert(!char_reserve_region(&storage, 7, 0, 1));
-	assert(blk_reserve_region(&stream, 7, 65533, 3) == base);
+	assert(!char_device_region_reserve(&stream, 0, 0, MAX_CHAR_DEVICES + 1));
+	assert(!char_device_region_reserve(NULL, 1, 0, 1));
+	assert(!char_device_region_reserve(&stream, 65536, 0, 1));
+	assert(!char_device_region_reserve(&stream, 1, 65536, 1));
+	assert(!char_device_region_reserve(&stream, 1, 0, 0));
+	assert(!char_device_region_reserve(&stream, 1, 65535, 2));
+	assert(!char_device_region_reserve(&stream, 1, 1, UINT32_MAX));
+	assert(char_device_region_reserve(&stream, 7, 65533, 3) == base);
+	assert(!char_device_region_reserve(&stream, 7, 65533, 3));
+	assert(!char_device_region_reserve(&stream, 8, 0, 1));
+	assert(!char_device_region_reserve(&storage, 7, 0, 1));
+	assert(blk_device_region_reserve(&stream, 7, 65533, 3) == base);
 	assert(!char_device_lookup(base) && !blk_device_lookup(base));
 	assert(!device_count() && !driver_count() && !char_device_count());
 
 	assert(!driver_register(&stream));
 	assert(!driver_register(&storage));
 	assert(!char_publish(&a0) && a0.device_id == base);
-	assert(char_release_region(&stream) == CHAR_ERR_BUSY);
-	assert(!blk_release_region(&stream));
-	assert(char_reserve_region(&storage, 0, 0, 1));
+	assert(char_device_region_release(&stream) == CHAR_ERR_BUSY);
+	assert(!blk_device_region_release(&stream));
+	assert(char_device_region_reserve(&storage, 0, 0, 1));
 	assert(!char_publish(&b0) && b0.device_id == device_id_make(1, 0));
 	/* A core name collision fails after preparing the candidate ID. */
 	assert(char_publish(&extra) == CHAR_ERR_EXISTS);
@@ -329,9 +329,24 @@ static void check_regions(void)
 
 	copy = a1;
 	assert(char_unregister(&copy) == CHAR_ERR_NO_DEVICE);
-	assert(!char_device_pin(&a1) && char_unregister(&a1) == CHAR_ERR_BUSY);
-	char_device_unpin(&a1);
+	assert(char_device_get_ref(NULL) == CHAR_ERR_INVALID);
+	assert(char_device_get_ref(&copy) == CHAR_ERR_NO_DEVICE);
+	assert(!copy.ref_count);
+	a1.ref_count = UINT32_MAX;
+	assert(char_device_get_ref(&a1) == CHAR_ERR_OVERFLOW);
+	assert(a1.ref_count == UINT32_MAX);
+	a1.ref_count = 0;
+	assert(!char_device_get_ref(&a1));
+	assert(!char_device_get_ref(&a1));
+	assert(a1.ref_count == 2);
+	char_device_put_ref(&a1);
+	assert(char_unregister(&a1) == CHAR_ERR_BUSY);
+	char_device_put_ref(&a1);
+	/* An extra put must not wrap a zero count. */
+	char_device_put_ref(&a1);
+	assert(!a1.ref_count);
 	assert(!char_unregister(&a1));
+	assert(char_device_get_ref(&a1) == CHAR_ERR_NO_DEVICE);
 	assert(!char_device_lookup(base + 1) && !char_device_find("a1"));
 	assert(!a1.device_id && !a1.node.prev && !a1.region_node.next);
 	assert(char_unregister(&a1) == CHAR_ERR_NO_DEVICE);
@@ -341,17 +356,17 @@ static void check_regions(void)
 	assert(!char_unregister(&extra) && !char_unregister(&a0));
 	assert(!char_unregister(&a2) && !char_device_lookup(base));
 	assert(device_registered(&a) && device_registered(&failed));
-	assert(!char_reserve_region(&third, 7, 0, 1));
+	assert(!char_device_region_reserve(&third, 7, 0, 1));
 	assert(!char_register(&a1) && a1.device_id == base);
-	assert(!char_unregister(&a1) && !char_release_region(&stream));
-	assert(char_release_region(&stream) < 0);
-	assert(char_reserve_region(&third, 7, 0, 1) == device_id_make(7, 0));
-	assert(char_reserve_region(&stream, 0, 3, 8) == device_id_make(2, 3));
+	assert(!char_unregister(&a1) && !char_device_region_release(&stream));
+	assert(char_device_region_release(&stream) < 0);
+	assert(char_device_region_reserve(&third, 7, 0, 1) == device_id_make(7, 0));
+	assert(char_device_region_reserve(&stream, 0, 3, 8) == device_id_make(2, 3));
 	assert(!char_unregister(&b0));
-	assert(!char_reserve_region(&storage, 0, 0, 1));
-	assert(!char_release_region(&storage));
+	assert(!char_device_region_reserve(&storage, 0, 0, 1));
+	assert(!char_device_region_release(&storage));
 	assert(!char_device_count() && !char_device_lookup(device_id_make(1, 0)));
-	assert(char_reserve_region(&storage, 0, 0, 1) == device_id_make(1, 0));
+	assert(char_device_region_reserve(&storage, 0, 0, 1) == device_id_make(1, 0));
 	puts("Regions: driver grouping, independent reservations, rollback and reuse passed");
 }
 
@@ -367,18 +382,18 @@ static void check_region_capacity(void)
 	for (uint32_t i = 0; i < MAX_CHAR_DEVICES; i++) {
 		snprintf(names[i], sizeof(names[i]), "port%u", i);
 		drivers[i].name = names[i];
-		assert(char_reserve_region(&drivers[i], 0, 0, 1) ==
+		assert(char_device_region_reserve(&drivers[i], 0, 0, 1) ==
 		       device_id_make(i + 1, 0));
 	}
 	/* Regions come from Slab, independently of the per-region bitmap. */
 	assert(!char_device_count());
-	assert(char_reserve_region(&stream, 0, 0, 1) ==
+	assert(char_device_region_reserve(&stream, 0, 0, 1) ==
 	       device_id_make(MAX_CHAR_DEVICES + 1, 0));
-	assert(!char_release_region(&stream));
+	assert(!char_device_region_release(&stream));
 	for (uint32_t i = 0; i < MAX_CHAR_DEVICES; i++)
-		assert(!char_release_region(&drivers[i]));
+		assert(!char_device_region_release(&drivers[i]));
 
-	assert(char_reserve_region(&stream, DEVICE_NUMBER_MAX,
+	assert(char_device_region_reserve(&stream, DEVICE_NUMBER_MAX,
 				   device_id_minor(base), MAX_CHAR_DEVICES) == base);
 	assert(!driver_register(&stream));
 	assert(!device_register(&owner, &char_class));
@@ -422,7 +437,7 @@ static void check_character_io(void)
 	assert(char_read_device(&reader, &value, 1) == CHAR_ERR_NO_DEVICE);
 	assert(char_write_id(DEVICE_ID_INVALID, NULL, 0) == CHAR_ERR_NO_DEVICE);
 	assert(!driver_register(&stream));
-	assert(char_reserve_region(&stream, 0, 0, 2));
+	assert(char_device_region_reserve(&stream, 0, 0, 2));
 	assert(char_publish(&reader) == 0 && char_publish(&writer) == 0);
 	in = reader.device_id;
 	out = writer.device_id;
@@ -486,8 +501,8 @@ static void check_partitions(void)
 
 	assert(!driver_register(&stream));
 	assert(!driver_register(&storage));
-	assert(char_reserve_region(&stream, 0, 0, 1));
-	assert(blk_reserve_region(&storage, 0, 0, 3));
+	assert(char_device_region_reserve(&stream, 0, 0, 1));
+	assert(blk_device_region_reserve(&storage, 0, 0, 3));
 	assert(char_publish(&conflict) == 0 && blk_publish(&disk) == 0);
 	assert(disk.device_id == device_id_make(1, 0));
 	assert(conflict.device_id == disk.device_id);
@@ -550,8 +565,8 @@ static void check_partition_capacity(void)
 	static char names[MAX_DEVICES][16];
 
 	assert(!driver_register(&storage));
-	assert(blk_reserve_region(&storage, 0, 0, 3));
-	assert(char_reserve_region(&storage, 0, 0, 1));
+	assert(blk_device_region_reserve(&storage, 0, 0, 3));
+	assert(char_device_region_reserve(&storage, 0, 0, 1));
 	assert(!blk_publish(&disk));
 	for (uint32_t i = 0; i < MAX_DEVICES - 2; i++) {
 		snprintf(names[i], sizeof(names[i]), "plain%u", i);
@@ -583,9 +598,10 @@ static void check_partition_region(void)
 		.owner = &part_owner, .parent = &disk, .start_lba = 1,
 		.sectors = 8, .sector_size = BLK_SECTOR_SIZE, .operations = &disk_ops,
 	};
+	block_device_t copy;
 	device_id_t base = device_id_make(9, 65534);
 
-	assert(blk_reserve_region(&storage, 9, 65534, 2) == base);
+	assert(blk_device_region_reserve(&storage, 9, 65534, 2) == base);
 	assert(!driver_register(&storage));
 	assert(!blk_publish(&disk) && disk.device_id == base);
 	/* The table needs two minors. Only one remains in this region. */
@@ -593,15 +609,31 @@ static void check_partition_region(void)
 	assert(!device_find("sda1") && !blk_device_find("sda1"));
 	assert(!disk.partitions_scanned && blk_device_count() == 1);
 	assert(!blk_publish(&part) && part.device_id == base + 1);
-	assert(blk_release_region(&storage) == DEVICE_ERR_BUSY);
+	assert(blk_device_region_release(&storage) == DEVICE_ERR_BUSY);
 	assert(blk_unregister(&disk) == DEVICE_ERR_BUSY);
-	assert(!blk_device_pin(&part) && blk_unregister(&part) == DEVICE_ERR_BUSY);
-	blk_device_unpin(&part);
+	copy = part;
+	assert(blk_device_get_ref(NULL) == BLK_ERR_INVALID);
+	assert(blk_device_get_ref(&copy) == BLK_ERR_NO_DEVICE);
+	assert(!copy.ref_count);
+	part.ref_count = UINT32_MAX;
+	assert(blk_device_get_ref(&part) == BLK_ERR_OVERFLOW);
+	assert(part.ref_count == UINT32_MAX);
+	part.ref_count = 0;
+	assert(!blk_device_get_ref(&part));
+	assert(!blk_device_get_ref(&part));
+	assert(part.ref_count == 2);
+	blk_device_put_ref(&part);
+	assert(blk_unregister(&part) == DEVICE_ERR_BUSY);
+	blk_device_put_ref(&part);
+	/* An extra put must not wrap a zero count. */
+	blk_device_put_ref(&part);
+	assert(!part.ref_count);
 	assert(!blk_unregister(&part) && !blk_device_lookup(base + 1));
+	assert(blk_device_get_ref(&part) == BLK_ERR_NO_DEVICE);
 	assert(!blk_unregister(&disk) && !blk_device_lookup(base));
-	assert(!blk_device_count() && !blk_release_region(&storage));
+	assert(!blk_device_count() && !blk_device_region_release(&storage));
 	assert(blk_register(&disk) < 0 && !disk.device_id);
-	assert(blk_reserve_region(&storage, 0, 0, 1));
+	assert(blk_device_region_reserve(&storage, 0, 0, 1));
 	assert(!blk_register(&disk) && disk.device_id == device_id_make(1, 0));
 	puts("Partition region: batch preflight, child protection and release passed");
 }
@@ -638,7 +670,7 @@ static void check_capacity(void)
 		chars[i].owner->driver = &drivers[i];
 		chars[i].operations = &char_ops;
 		assert(!driver_register(&drivers[i]));
-		assert(char_reserve_region(&drivers[i], 0, 0, 1));
+		assert(char_device_region_reserve(&drivers[i], 0, 0, 1));
 		assert(char_publish(&chars[i]) == 0);
 	}
 	assert(char_publish(&overflow_char) == CHAR_ERR_NO_SPACE);
@@ -653,7 +685,7 @@ static void check_capacity(void)
 		disks[i].owner->name = names[j];
 		disks[i].owner->driver = &drivers[j];
 		assert(!driver_register(&drivers[j]));
-		assert(blk_reserve_region(&drivers[j], 0, 0, 1));
+		assert(blk_device_region_reserve(&drivers[j], 0, 0, 1));
 		assert(blk_publish(&disks[i]) == 0);
 	}
 	assert(blk_publish(&overflow_disk) < 0 && !overflow_disk.device_id);
@@ -716,9 +748,9 @@ static void check_namespaces(void)
 	assert(device_class_register(NULL) == DEVICE_ERR_INVALID);
 	assert(!driver_register(&stream));
 	assert(!driver_register(&other));
-	assert(char_reserve_region(&stream, 0, 0, 1));
-	assert(blk_reserve_region(&other, 0, 0, 1));
-	assert(blk_reserve_region(&stream, 0, 0, 1));
+	assert(char_device_region_reserve(&stream, 0, 0, 1));
+	assert(blk_device_region_reserve(&other, 0, 0, 1));
+	assert(blk_device_region_reserve(&stream, 0, 0, 1));
 	assert(char_publish(&control) == 0 && blk_publish(&first) == 0);
 	assert(device_class_register(&char_class) == 0);
 	assert(device_class_register(&duplicate) == DEVICE_ERR_EXISTS);
@@ -777,8 +809,8 @@ static void check_interfaces(void)
 	assert(char_register(&control) == CHAR_ERR_INVALID);
 	assert(blk_register(&data) < 0 && !device_count());
 	assert(!driver_register(&storage));
-	assert(char_reserve_region(&storage, 0, 0, 2));
-	assert(blk_reserve_region(&storage, 0, 0, 1));
+	assert(char_device_region_reserve(&storage, 0, 0, 2));
+	assert(blk_device_region_reserve(&storage, 0, 0, 1));
 	assert(!device_register(&owner, &cls) && device_registered(&owner));
 	assert(!char_device_count() && !blk_device_count());
 	assert(!char_device_find(owner.name) && !blk_device_find(owner.name));
@@ -907,7 +939,7 @@ static void check_buses(void)
 	assert(device_get_child(&host.dev, 0) == &usb.dev);
 	assert(device_get_child(&host.dev, 1) == &wrong.dev);
 	assert(!driver_register(&stream));
-	assert(char_reserve_region(&stream, 0, 0, 1));
+	assert(char_device_region_reserve(&stream, 0, 0, 1));
 	assert(!usb_register_driver(&input_driver));
 	assert(!usb_register_driver(&input_driver) &&
 	       !usb_register_device(&usb));
@@ -950,7 +982,7 @@ static void check_bus_capacity(void)
 	assert(!platform_register_device(&devices[0]));
 	assert(!platform_register_driver(&drivers[0]));
 	assert(!driver_register(&stream));
-	assert(char_reserve_region(&stream, 0, 0, 1));
+	assert(char_device_region_reserve(&stream, 0, 0, 1));
 	assert(!char_publish(&input) &&
 	       input.device_id == device_id_make(1, 0));
 	assert(driver_count() == MAX_BUS_DRIVERS + 1);
@@ -961,10 +993,10 @@ static void check_bus_capacity(void)
 int main(int argc, char **argv)
 {
 	assert(argc == 2);
-	assert(!char_reserve_region(&stream, 0, 0, 1));
-	assert(!blk_reserve_region(&storage, 0, 0, 1));
-	assert(!char_number_init());
-	assert(!blk_number_init());
+	assert(!char_device_region_reserve(&stream, 0, 0, 1));
+	assert(!blk_device_region_reserve(&storage, 0, 0, 1));
+	assert(!char_registry_init());
+	assert(!blk_registry_init());
 	if (!strcmp(argv[1], "explicit"))
 		check_explicit_registration();
 	else if (!strcmp(argv[1], "drivers"))

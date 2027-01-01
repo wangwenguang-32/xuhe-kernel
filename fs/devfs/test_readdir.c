@@ -435,9 +435,9 @@ static void check_shared_owner(void)
 	CHECK(file->inode->char_device == &log && !vfs_read(file, &value, 1));
 	CHECK(!vfs_close(file));
 	CHECK(!vfs_open("/dev/data", VFS_READ, &file));
-	CHECK(file->inode->block_device == &data && data.users == 1);
+	CHECK(file->inode->block_device == &data && data.ref_count == 1);
 	CHECK(blk_unregister(&data) == DEVICE_ERR_BUSY);
-	CHECK(!vfs_close(file) && !data.users);
+	CHECK(!vfs_close(file) && !data.ref_count);
 	old_id = data.device_id;
 	CHECK(!blk_unregister(&data) && !blk_device_lookup(old_id));
 	CHECK(!blk_register(&replacement) && replacement.device_id == old_id);
@@ -456,11 +456,11 @@ int main(int argc, char **argv)
 	int disks_first = argc == 2 && strcmp(argv[1], "--disks-first") == 0;
 	int chars_first = argc == 2 && strcmp(argv[1], "--chars-first") == 0;
 
-	CHECK(!char_number_init() && !blk_number_init());
+	CHECK(!char_registry_init() && !blk_registry_init());
 	CHECK(!driver_register(&disk_driver));
-	CHECK(blk_reserve_region(&disk_driver, 0, 0, 4));
+	CHECK(blk_device_region_reserve(&disk_driver, 0, 0, 4));
 	CHECK(!memdev_register_driver());
-	CHECK(char_reserve_region(&disk_driver, 0, 0, 3));
+	CHECK(char_device_region_reserve(&disk_driver, 0, 0, 3));
 	CHECK(!device_count() && !char_device_count() && !blk_device_count());
 	check_mount();
 	check_walk();

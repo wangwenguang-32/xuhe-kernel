@@ -108,8 +108,8 @@ def check_ahci_registration(functions):
     registry = PCIInterpreter(functions, {
         'bus_registered': lambda bus: ready and unwrap(bus) is state['pci_bus_type'],
         'driver_registered': lambda drv: unwrap(drv) in registered,
-        'blk_reserve_region': reserve,
-        'blk_release_region': release,
+        'blk_device_region_reserve': reserve,
+        'blk_device_region_release': release,
         'driver_register': register_disk, 'pci_register_driver': register_controller,
     }, state)
     ready, room, space = False, True, True
@@ -138,11 +138,11 @@ def main():
             'drivers/bus/pci/scan.c', 'drivers/device_number.c', 'fs/vfs/tests/host/slab.c',
             'drivers/drivers_init.c', 'drivers/bus/platform/platform.c',
             'drivers/bus/usb/usb.c',
-            'drivers/char/core/char_number.c', 'drivers/char/core/char_device.c',
+            'drivers/char/core/char_registry.c', 'drivers/char/core/char_device.c',
             'drivers/char/mem/memdev.c', 'drivers/char/tty/tty_char_device.c',
             'drivers/core/driver.c', 'drivers/core/device.c',
             'drivers/core/bus.c', 'drivers/core/class.c',
-            'drivers/block/blk_device.c', 'drivers/block/blk_number.c',
+            'drivers/block/blk_device.c', 'drivers/block/blk_registry.c',
             'fs/vfs/tests/host/blk_cache.c', '-o', exe,
         ], cwd=ROOT, check=True)
         for args in ([], ['--scan-first'], ['--boot'], ['--bus-conflict'], ['--driver-full']):

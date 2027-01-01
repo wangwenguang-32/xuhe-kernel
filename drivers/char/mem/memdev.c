@@ -85,12 +85,12 @@ int memdev_register_driver(void)
 
 	if (driver_registered(&mem_driver))
 		return 0;
-	if (!char_reserve_region(&mem_driver, 0, 0, ARRAY_SIZE(devices)))
+	if (!char_device_region_reserve(&mem_driver, 0, 0, ARRAY_SIZE(devices)))
 		return DEVICE_ERR_NO_SPACE;
 
 	error = driver_register(&mem_driver);
 	if (error)
-		char_release_region(&mem_driver);
+		char_device_region_release(&mem_driver);
 	return error;
 }
 

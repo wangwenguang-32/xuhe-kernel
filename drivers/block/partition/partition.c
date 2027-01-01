@@ -64,7 +64,7 @@ int partition_scan_mbr(device_id_t disk_id)
 			return -1;
 		count++;
 	}
-	if (count > blk_region_available(disk->owner->driver) ||
+	if (count > blk_device_region_available(disk->owner->driver) ||
 	    count > device_class_slots_free())
 		return -1;
 	/* All registrations are prevalidated; caller must serialize discovery. */

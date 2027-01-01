@@ -15,6 +15,7 @@ extern "C" {
 #define CHAR_ERR_EXISTS -5
 #define CHAR_ERR_NO_SPACE -6
 #define CHAR_ERR_BUSY -7
+#define CHAR_ERR_OVERFLOW -8
 
 #define MAX_CHAR_DEVICES 32U
 
@@ -38,7 +39,7 @@ struct char_device {
 	device_id_t device_id;
 	struct list_head node;	      /* Interface registration order. */
 	struct list_head region_node; /* Same major number. */
-	uint32_t users; /* Open handles and other long-lived users. */
+	uint32_t ref_count; /* Open handles and other long-lived users. */
 };
 
 /* Attach to an active owner. Multiple interfaces may share one owner.
@@ -51,24 +52,27 @@ int char_publish(char_device_t *device);
 int char_unregister(char_device_t *device);
 
 /* Initialize this namespace after the heap and before reserving numbers. */
-int char_number_init(void);
+int char_registry_init(void);
 
 /* Required before the first interface. Major 0 requests a free
  * major. The result is the first ID in the range, or DEVICE_ID_INVALID.
  * A reservation stays in effect until released with no attached interfaces. */
-device_id_t char_reserve_region(const struct device_driver *driver,
-				uint32_t major, uint32_t first_minor,
-				uint32_t count);
-int char_release_region(const struct device_driver *driver);
+device_id_t char_device_region_reserve(const struct device_driver *driver,
+				       uint32_t major, uint32_t first_minor,
+				       uint32_t count);
+int char_device_region_release(const struct device_driver *driver);
 
-/* Pin a borrowed interface across operations. Unpin after its last use. */
-int char_device_pin(char_device_t *device);
-void char_device_unpin(char_device_t *device);
-
-char_device_t *char_device_lookup(device_id_t id);
+/* Lookups and enumeration return borrowed pointers. */
 char_device_t *char_device_find(const char *name);
+char_device_t *char_device_lookup(device_id_t id);
+
+/* Enumeration indices follow registration order and are not IDs. */
 char_device_t *char_device_get(uint32_t index);
 uint32_t char_device_count(void);
+
+/* A successful get_ref prevents detachment until the matching put_ref. */
+int char_device_get_ref(char_device_t *device);
+void char_device_put_ref(char_device_t *device);
 
 /* Kernel buffers only. Return the number of bytes transferred (possibly
  * short) or a negative error. Zero-byte requests on valid devices return 0.

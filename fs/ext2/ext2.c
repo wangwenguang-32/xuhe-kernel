@@ -294,7 +294,7 @@ static struct ext2_instance *load_instance(device_id_t device, uint32_t flags)
 	    (root.mode & EXT2_TYPE_MASK) != EXT2_S_IFDIR)
 		goto invalid;
 	/* This instance retains its block ID for all subsequent I/O. */
-	if (blk_device_pin(disk))
+	if (blk_device_get_ref(disk))
 		goto invalid;
 	return fs;
 invalid:
@@ -336,7 +336,7 @@ int ext2_mount_flags(const char *path, device_id_t device, uint32_t flags)
 		error = vfs_mount(path, &fs->vfs);
 	if (error) {
 		ext2_release_inodes(fs);
-		blk_device_unpin(blk_device_lookup(device));
+		blk_device_put_ref(blk_device_lookup(device));
 		kfree(fs->fs.group_descs);
 		kfree(fs);
 		return error;

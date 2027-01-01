@@ -55,12 +55,12 @@ int tty_register_driver(void)
 
 	if (driver_registered(&tty_driver))
 		return 0;
-	if (!char_reserve_region(&tty_driver, 0, 0, TTY_COUNT + 1U))
+	if (!char_device_region_reserve(&tty_driver, 0, 0, TTY_COUNT + 1U))
 		return DEVICE_ERR_NO_SPACE;
 
 	error = driver_register(&tty_driver);
 	if (error)
-		char_release_region(&tty_driver);
+		char_device_region_release(&tty_driver);
 	return error;
 }
 

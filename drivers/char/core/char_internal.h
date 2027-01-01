@@ -6,9 +6,13 @@
 struct device_number_plan;
 
 int char_device_registered(const char_device_t *dev);
-int char_prepare_id_locked(const struct device_driver *driver,
-			   struct device_number_plan *plan);
-void char_insert_locked(char_device_t *dev, const char *name,
-			const struct device_number_plan *plan);
+
+/* Disable local interrupts for _locked calls and across prepare/commit. */
+int char_device_registered_locked(const char_device_t *dev);
+int char_registry_prepare_locked(const struct device_driver *driver,
+				 struct device_number_plan *plan);
+void char_registry_commit_locked(char_device_t *dev, const char *name,
+				 const struct device_number_plan *plan);
+void char_registry_remove_locked(char_device_t *dev);
 
 #endif

@@ -11,6 +11,11 @@ extern "C" {
 #define BLK_SECTOR_SIZE 512U
 #define MAX_BLOCK_DEVICES 16U
 
+/* Errors returned by blk_device_get_ref(). */
+#define BLK_ERR_INVALID -1
+#define BLK_ERR_NO_DEVICE -2
+#define BLK_ERR_OVERFLOW -8
+
 struct device;
 struct device_driver;
 extern const struct device_class block_class;
@@ -39,7 +44,7 @@ struct block_device {
 	device_id_t device_id;
 	struct list_head node;	      /* Interface registration order. */
 	struct list_head region_node; /* Same major number. */
-	uint32_t users; /* Open handles and other long-lived users. */
+	uint32_t ref_count; /* Open handles and other long-lived users. */
 	int partitions_scanned;
 };
 
@@ -55,26 +60,27 @@ int blk_publish(block_device_t *device);
 int blk_unregister(block_device_t *device);
 
 /* Initialize this namespace after the heap and before reserving numbers. */
-int blk_number_init(void);
+int blk_registry_init(void);
 
 /* Required before the first interface. Major 0 requests a free
  * major. The result is the first ID in the range, or DEVICE_ID_INVALID.
  * A reservation stays in effect until released with no attached interfaces. */
-device_id_t blk_reserve_region(const struct device_driver *driver,
-			       uint32_t major, uint32_t first_minor,
-			       uint32_t count);
-int blk_release_region(const struct device_driver *driver);
+device_id_t blk_device_region_reserve(const struct device_driver *driver,
+				      uint32_t major, uint32_t first_minor,
+				      uint32_t count);
+int blk_device_region_release(const struct device_driver *driver);
 
-/* Pin a borrowed interface across operations. Unpin after its last use. */
-int blk_device_pin(block_device_t *device);
-void blk_device_unpin(block_device_t *device);
-
+/* Lookups and enumeration return borrowed pointers. */
 block_device_t *blk_device_find(const char *name);
 block_device_t *blk_device_lookup(device_id_t id);
 
-/* Enumeration indices follow block registration order and are not IDs. */
-uint32_t blk_device_count(void);
+/* Enumeration indices follow registration order and are not IDs. */
 block_device_t *blk_device_get(uint32_t index);
+uint32_t blk_device_count(void);
+
+/* A successful get_ref prevents detachment until the matching put_ref. */
+int blk_device_get_ref(block_device_t *device);
+void blk_device_put_ref(block_device_t *device);
 
 /* Serialized sector I/O. LBA is relative to the selected disk or partition.
  * Count is a nonzero number of BLK_SECTOR_SIZE sectors. Return 0 on success

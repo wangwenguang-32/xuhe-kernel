@@ -17,9 +17,9 @@ def main():
             "drivers/core/driver.c", "drivers/core/device.c",
             "drivers/core/bus.c", "drivers/core/class.c",
             "drivers/bus/platform/platform.c", "drivers/bus/usb/usb.c",
-            "drivers/char/core/char_number.c",
+            "drivers/char/core/char_registry.c",
             "drivers/char/core/char_device.c", "drivers/char/core/char_io.c",
-            "drivers/block/blk_number.c",
+            "drivers/block/blk_registry.c",
             "drivers/block/blk_device.c", "drivers/block/partition/partition.c",
             "fs/vfs/tests/host/blk_cache.c", "-o", exe,
         ], cwd=ROOT, check=True)

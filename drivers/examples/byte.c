@@ -57,12 +57,12 @@ int byte_register_driver(void)
 
 	if (driver_registered(&byte_driver))
 		return 0;
-	if (!char_reserve_region(&byte_driver, 0, 0, ARRAY_SIZE(devices)))
+	if (!char_device_region_reserve(&byte_driver, 0, 0, ARRAY_SIZE(devices)))
 		return DEVICE_ERR_NO_SPACE;
 
 	error = driver_register(&byte_driver);
 	if (error)
-		char_release_region(&byte_driver);
+		char_device_region_release(&byte_driver);
 	return error;
 }
 

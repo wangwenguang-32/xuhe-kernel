@@ -37,7 +37,7 @@ def main():
                  "drivers/device_number.c",
                  "drivers/core/driver.c", "drivers/core/device.c",
                  "drivers/core/bus.c", "drivers/core/class.c",
-                 "drivers/char/core/char_number.c",
+                 "drivers/char/core/char_registry.c",
                  "drivers/char/core/char_device.c", "drivers/char/core/char_io.c",
                  "fs/devfs/devfs.c",
                  "-o", exe]

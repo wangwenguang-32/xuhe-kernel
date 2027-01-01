@@ -24,13 +24,13 @@ block_device_t *blk_device_lookup(device_id_t id)
 	return NULL;
 }
 
-int blk_device_pin(block_device_t *dev)
+int blk_device_get_ref(block_device_t *dev)
 {
 	(void)dev;
 	abort();
 }
 
-void blk_device_unpin(block_device_t *dev)
+void blk_device_put_ref(block_device_t *dev)
 {
 	(void)dev;
 	abort();
@@ -203,7 +203,7 @@ int main(int argc, char **argv)
 	const uint32_t counts[] = {1, 7, 513};
 	int step = argc == 2 ? atoi(argv[1]) : -1;
 
-	EXPECT(char_number_init(), 0);
+	EXPECT(char_registry_init(), 0);
 	EXPECT(memdev_register(), CHAR_ERR_INVALID);
 	EXPECT(driver_count(), 0);
 	EXPECT(memdev_register_driver(), 0);

@@ -40,8 +40,8 @@ def main():
         events.append(('block', unwrap(device), lba, count))
         return 0
     stubs = {
-        'char_device_pin': pin, 'char_device_unpin': unpin,
-        'blk_device_pin': pin, 'blk_device_unpin': unpin,
+        'char_device_get_ref': pin, 'char_device_put_ref': unpin,
+        'blk_device_get_ref': pin, 'blk_device_put_ref': unpin,
         'char_device_find': lambda name: find(characters, name),
         'blk_device_find': lambda name: find(blocks, name),
         'char_device_registered': lambda dev: any(unwrap(dev) is d for d in characters.values()),

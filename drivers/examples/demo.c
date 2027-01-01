@@ -122,7 +122,7 @@ static void check_disk(void)
 
 int main(void)
 {
-	CHECK(!char_number_init() && !blk_number_init());
+	CHECK(!char_registry_init() && !blk_registry_init());
 	CHECK(byte_register_driver() == 0);
 	CHECK(ramdisk_register_driver() == 0);
 	CHECK(driver_count() == 2 && !device_count());

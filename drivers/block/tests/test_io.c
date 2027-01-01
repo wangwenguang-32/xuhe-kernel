@@ -185,7 +185,7 @@ static void check_detach(void)
 
 int main(void)
 {
-	assert(!blk_number_init());
+	assert(!blk_registry_init());
 	assert(!blk_is_ready() && !blk_get_info()->present);
 	assert(!blk_cache_get(0) && blk_sync() < 0);
 	/* A rejected disk must not allocate the global cache. */
@@ -193,7 +193,7 @@ int main(void)
 	assert(!host_pages_in_use() && !first.device_id && !device_count());
 	assert(!driver_register(&driver));
 	assert(blk_publish(&first) < 0 && !host_pages_in_use());
-	assert(blk_reserve_region(&driver, 0, 0, 3));
+	assert(blk_device_region_reserve(&driver, 0, 0, 3));
 	assert(blk_publish(&first) == 0 && blk_publish(&part) == 0);
 	assert(host_pages_in_use());
 	assert(device_register(&second_owner, &block_class) == 0);

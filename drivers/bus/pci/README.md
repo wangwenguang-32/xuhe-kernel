@@ -8,10 +8,10 @@ publishes PCI functions to the core. A PCI function embeds a
 
 ```text
 drivers_init
-  device_numbers_init -> char_number_init, blk_number_init
+  device_registries_init -> char_registry_init, blk_registry_init
   buses_init -> pci_bus_init -> bus_register
   builtin_drivers_init -> ahci_register_driver
-    blk_reserve_region(&ahci_disk_driver, 0, 0, 1 + MBR_PARTITION_COUNT)
+    blk_device_region_reserve(&ahci_disk_driver, 0, 0, 1 + MBR_PARTITION_COUNT)
     driver_register(&ahci_disk_driver)
     pci_register_driver(&ahci_pci_driver) -> driver_register
   character_devices_init

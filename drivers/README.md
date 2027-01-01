@@ -27,8 +27,8 @@ drivers/
 │   ├── platform/platform.c  平台设备按 compatible 匹配驱动名
 │   └── usb/usb.c        已枚举 USB 设备按厂商和产品 ID 匹配
 ├── block/               通用块设备层
-│   ├── blk_device.c     校验并注册接口，支持同步发布所属设备
-│   ├── blk_number.c     块设备号段、接口链表、查找与枚举
+│   ├── blk_device.c     接口注册、发布与注销
+│   ├── blk_registry.c   块设备号段、接口链表、查找、枚举与引用计数
 │   ├── blk_io.c         按设备或设备号读写、分区换算与同步
 │   ├── blk_cache.c      扇区缓存和回写
 │   ├── blk_compat.c     保留首块磁盘的旧接口
@@ -37,8 +37,8 @@ drivers/
 │   └── ahci/            SATA AHCI
 ├── char/                通用字节流设备与终端
 │   ├── core/            字符设备公共接口
-│   │   ├── char_device.c 校验并注册接口，支持同步发布所属设备
-│   │   ├── char_number.c 字符设备号段、接口链表、查找与枚举
+│   │   ├── char_device.c 接口注册、发布与注销
+│   │   ├── char_registry.c 字符设备号段、接口链表、查找、枚举与引用计数
 │   │   └── char_io.c     按设备指针或设备号读写
 │   ├── mem/             null、zero、full
 │   └── tty/             终端接口、终端队列
@@ -53,7 +53,7 @@ drivers/
 
 [drivers_init()](drivers_init.c) 按以下顺序执行，任一步返回错误时停止后续步骤。
 
-1. `device_numbers_init()` 先调用 `char_number_init()` 和 `blk_number_init()`，分别初始化号段对象的 Slab 缓存。
+1. `device_registries_init()` 先调用 `char_registry_init()` 和 `blk_registry_init()`，分别初始化号段对象的 Slab 缓存。
 2. `buses_init()` 依次调用 `platform_bus_init()`、`pci_bus_init()` 和 `usb_bus_init()`，向设备核心登记总线类型。
 3. `builtin_drivers_init()` 注册键盘、AHCI 磁盘与控制器、TTY 和内存字符设备驱动。
    [AHCI](storage/ahci/ahci.c) 先为整盘和四个 MBR 主分区预留五个块设备号，登记 `ahci-disk`，再注册 PCI 驱动 `ahci`。如果已经枚举到控制器，
@@ -166,8 +166,8 @@ PS/2 控制器若需要键盘和鼠标共享，可提取到 `input/serio/`。
 | 驱动注册、绑定、按驱动枚举 | [driver.c](core/driver.c) | [driver.h](../include/driver.h) |
 | 总线注册、匹配与探测 | [bus.c](core/bus.c) | [bus.h](../include/bus.h) |
 | 设备类别注册、查找和枚举 | [class.c](core/class.c) | [device_class.h](../include/device_class.h) |
-| 字符设备号与字节读写 | [char_number.c](char/core/char_number.c)、[char_io.c](char/core/char_io.c) | [char_device.h](../include/char_device.h) |
-| 块设备号与扇区读写 | [blk_number.c](block/blk_number.c)、[blk_io.c](block/blk_io.c) | [block_device.h](../include/block_device.h) |
+| 字符设备号与字节读写 | [char_registry.c](char/core/char_registry.c)、[char_io.c](char/core/char_io.c) | [char_device.h](../include/char_device.h) |
+| 块设备号与扇区读写 | [blk_registry.c](block/blk_registry.c)、[blk_io.c](block/blk_io.c) | [block_device.h](../include/block_device.h) |
 
 ### 设备对象和类别
 
@@ -196,7 +196,7 @@ PS/2 控制器若需要键盘和鼠标共享，可提取到 `input/serio/`。
 [device_id.h](../include/device_id.h) 只定义编码与拆解。高 16 位是主设备号，低 16 位是次设备号，
 主设备号 0 保留。编号存放在 `char_device_t.device_id` 或 `block_device_t.device_id`。
 
-[字符层](char/core/char_number.c)和[块层](block/blk_number.c)各自持有一个
+[字符层](char/core/char_registry.c)和[块层](block/blk_registry.c)各自持有一个
 `device_number_space`，共用[号段管理代码](device_number.c)。一个驱动描述在每个空间内最多占用
 一个主设备号，按 `owner->driver` 的地址区分。仅调用 `driver_register()` 不占用设备号。
 
@@ -237,7 +237,7 @@ PS/2 控制器若需要键盘和鼠标共享，可提取到 `input/serio/`。
 | 新建一个普通设备并注册首个接口 | `char_publish(ch)` | `blk_publish(blk)` |
 | 已有 `DEVICE_ACTIVE` 设备，追加接口 | `char_register(ch)` | `blk_register(blk)` |
 
-1. 先显式登记驱动，再准备长期有效的设备和接口对象。`owner` 必须指向所属设备，`device_id`、两个链表节点、`users` 和核心状态首次使用前清零。
+1. 驱动先预留号段并登记，再准备长期有效的设备和接口对象。`owner` 必须指向所属设备，`device_id`、两个链表节点、`ref_count` 和核心状态首次使用前清零。
 2. 接口名留空指针时沿用 `owner->name`。同一个 `/dev` 下的接口名必须唯一，模型名称独立检查。
 3. 追加接口只修改对应的访问层。联合发布会先检查接口、名称、容量和设备号，再注册所属设备，
    最后提交编号并把接口加入两条链表。整个过程在同一个关本地中断的临界区内完成。失败不会消耗新的编号。
@@ -249,29 +249,30 @@ PS/2 控制器若需要键盘和鼠标共享，可提取到 `input/serio/`。
 可由系统分配主设备号，也可以指定固定编号。下例为串口驱动预留字符设备号 `4:64` 到 `4:67`。
 
 ```c
-device_id_t base = char_reserve_region(&uart_driver, 4, 64, 4);
+device_id_t base = char_device_region_reserve(&uart_driver, 4, 64, 4);
 if (base == DEVICE_ID_INVALID)
 	return CHAR_ERR_NO_SPACE;
 ```
 
 | 操作 | 字符接口 | 块接口 |
 | --- | --- | --- |
-| 预留号段 | `char_reserve_region(driver, major, first_minor, count)` | `blk_reserve_region(driver, major, first_minor, count)` |
+| 预留号段 | `char_device_region_reserve(driver, major, first_minor, count)` | `blk_device_region_reserve(driver, major, first_minor, count)` |
 | 注销空闲接口 | `char_unregister(ch)` | `blk_unregister(blk)` |
-| 释放空号段 | `char_release_region(driver)` | `blk_release_region(driver)` |
+| 释放空号段 | `char_device_region_release(driver)` | `blk_device_region_release(driver)` |
 
 传入 `major = 0` 可自动选择空闲主设备号。预留成功返回首个设备号，越界、同一驱动重复预留、
 主设备号已占用或号段对象分配失败时返回 `DEVICE_ID_INVALID`。一个主设备号只属于一个驱动，
 预留范围限定该驱动可分配的次设备号。预留本身不创建设备，也不占用接口名。
 每个号段对象从本类的 Slab 缓存动态分配。MBR 扫描会预先检查整批分区所需的设备模型空位和号段余量。
 
-注销接口会清除其设备号、链表节点及最近一次查找缓存，释放的次设备号可再次分配。
-注销最后一个接口后仍保留号段。调用 `*_release_region()` 释放空号段后，再次注册接口前需要重新预留。
+注销接口会清除其设备号和链表节点。如果最近一次查找缓存指向该接口，也会清空缓存。释放的次设备号可再次分配。
+注销最后一个接口后仍保留号段。调用 `*_device_region_release()` 释放空号段后，再次注册接口前需要重新预留。
 所属的 `struct device` 仍然有效，可以用 `char_register()` 或 `blk_register()` 再次挂接接口。
 
+调用 `*_device_get(index)` 按注册顺序枚举接口，引用计数保持不变。只有 `*_device_get_ref(dev)` 返回 0 时，调用者才获得一个引用，并须在使用结束时释放一次。
 当前按单核串行管理，注册和注销应与 I/O、目录遍历及分区扫描串行执行。设备核心保持常驻，
 这里的接口注销不包含总线热拔插。查询函数返回借用指针，长期使用时须配对调用
-`char_device_pin()` / `char_device_unpin()` 或 `blk_device_pin()` / `blk_device_unpin()`。
+`char_device_get_ref()` / `char_device_put_ref()` 或 `blk_device_get_ref()` / `blk_device_put_ref()`。
 打开的 DevFS 文件和已加载的 Ext2 实例会持有对应接口。仍有分区、脏扇区或被借用缓存的整盘不能注销。
 需要回写时先调用 `blk_sync_device()` 并检查返回值。设备号可以复用，跨启动配置请使用节点名称。
 
@@ -299,8 +300,8 @@ if (base == DEVICE_ID_INVALID)
 | 调用场景 | 接口 | 实现 |
 | --- | --- | --- |
 | 注册接口或联合发布 | `blk_register`、`blk_publish` | [blk_device.c](block/blk_device.c) |
-| 按名称或设备号查找 | `blk_device_find`、`blk_device_lookup` | [blk_number.c](block/blk_number.c) |
-| 枚举块设备 | `blk_device_count`、`blk_device_get` | [blk_number.c](block/blk_number.c) |
+| 按名称或设备号查找 | `blk_device_find`、`blk_device_lookup` | [blk_registry.c](block/blk_registry.c) |
+| 枚举块设备 | `blk_device_count`、`blk_device_get` | [blk_registry.c](block/blk_registry.c) |
 | DevFS 或 MBR 已持有设备指针 | `blk_read_device`、`blk_write_device`、`blk_sync_device` | [blk_io.c](block/blk_io.c) |
 | Ext2 已持有设备号 | `blk_read_id`、`blk_write_id`、`blk_sync_id` | [blk_io.c](block/blk_io.c) |
 | 旧代码默认访问首块盘 | `blk_read`、`blk_write`、`blk_zero_sectors`、`blk_cache_get` | [blk_compat.c](block/blk_compat.c) |

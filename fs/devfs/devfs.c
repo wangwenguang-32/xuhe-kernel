@@ -300,7 +300,7 @@ static int devfs_open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file
 		character = char_device_lookup(inode->i_rdev);
 		if (!character || !character->operations)
 			return VFS_ERR_NOT_FOUND;
-		if (char_device_pin(character))
+		if (char_device_get_ref(character))
 			return VFS_ERR_BUSY;
 		inode->char_device = character;
 	} else if (inode->type == VFS_INODE_BLOCK) {
@@ -310,7 +310,7 @@ static int devfs_open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file
 		if (block->sector_size != BLK_SECTOR_SIZE ||
 		    block->sectors > (~0ULL >> 9))
 			return VFS_ERR_UNSUPPORTED;
-		if (blk_device_pin(block))
+		if (blk_device_get_ref(block))
 			return VFS_ERR_BUSY;
 		inode->block_device = block;
 	} else {
@@ -320,15 +320,15 @@ static int devfs_open_inode(vfs_inode_t *inode, uint32_t flags, vfs_file_t *file
 	return 0;
 }
 
-/* One pin per open file, shared by duplicate references to that file. */
+/* Each open file holds one device reference, shared by duplicate handles. */
 static void close_device(vfs_file_t *file)
 {
 	vfs_inode_t *inode = file->inode;
 
 	if (inode->type == VFS_INODE_CHARACTER)
-		char_device_unpin(inode->char_device);
+		char_device_put_ref(inode->char_device);
 	else if (inode->type == VFS_INODE_BLOCK)
-		blk_device_unpin(inode->block_device);
+		blk_device_put_ref(inode->block_device);
 }
 
 /* DEVFS has a flat namespace; all paths are relative to its mount. */

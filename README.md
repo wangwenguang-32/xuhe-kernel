@@ -200,7 +200,7 @@ boot
 - GRUB 的 `root`：定位包含 `/boot/kernel.bin` 的引导分区。
 - 内核参数 `root=/dev/sda2`：选择内核挂载为 `/` 的 Ext2 设备。
 
-内核通过 `blk_device_find()` 在[块接口链表](drivers/block/blk_number.c)中查找根块设备，必要时扫描 MBR 主分区，然后用[块设备层](drivers/block/blk_number.c)分配的设备号挂载 Ext2。随后检查或创建 `/dev` 目录，将 DEVFS 挂载到 `/dev`。启动时无需通过设备文件查找根分区。
+内核通过 `blk_device_find()` 在[块接口链表](drivers/block/blk_registry.c)中查找根块设备，必要时扫描 MBR 主分区，然后用[块设备层](drivers/block/blk_registry.c)分配的设备号挂载 Ext2。随后检查或创建 `/dev` 目录，将 DEVFS 挂载到 `/dev`。启动时无需通过设备文件查找根分区。
 
 当前要求恰好提供一个有效的 `root=/dev/<设备名>`，未提供或挂载失败会停止启动。尚不支持 `UUID=`、`PARTUUID=`、GPT 和扩展分区扫描。
 

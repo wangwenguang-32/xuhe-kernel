@@ -10,13 +10,13 @@
 #include <memdev.h>
 #include <printf.h>
 
-static int device_numbers_init(void)
+static int device_registries_init(void)
 {
-	int error = char_number_init();
+	int error = char_registry_init();
 
 	if (error)
 		return error;
-	return blk_number_init();
+	return blk_registry_init();
 }
 
 static int buses_init(void)
@@ -72,7 +72,7 @@ int drivers_init(void)
 {
 	int error;
 
-	error = device_numbers_init();
+	error = device_registries_init();
 	if (error)
 		return error;
 	error = buses_init();
