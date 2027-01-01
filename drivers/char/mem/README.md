@@ -1,6 +1,6 @@
 # 内存字符设备
 
-[drivers_init](../../drivers_init.c) 先调用 [memdev_register_driver()](memdev.c) 登记 `mem_driver`。
+[drivers_init](../../drivers_init.c) 先调用 [memdev_register_driver()](memdev.c) 预留三个字符设备号并登记 `mem_driver`。
 TTY 设备发布成功后，`memdev_register()` 通过 `char_publish()` 发布三个[设备对象](../../core/device.c)，同时将各自的字符接口挂入[字符设备链表](../core/char_number.c)。它们共用 `mem_driver`，因此主设备号相同，次设备号依次为 0、1、2。三个设备各自选择读写操作表。重复注册同一对象保留原设备号。
 
 | 设备 | 非零长度读 | 非零长度写 |

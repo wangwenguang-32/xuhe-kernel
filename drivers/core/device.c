@@ -5,7 +5,7 @@
 #include <list.h>
 
 /* Permanent devices, serialized boot registration on one CPU. */
-static struct device *devices[MAX_DEVICES + MAX_BUS_DEVICES];
+static struct device *devices[MAX_DEVICES + MAX_BUS_DEVICES]; //kernel static data
 static uint32_t device_total;
 static uint32_t hardware_total;
 

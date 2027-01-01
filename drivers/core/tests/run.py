@@ -13,7 +13,7 @@ def main():
             "clang", "-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I", "fs/vfs/tests/host", "-I", "drivers/block", "-idirafter", "include",
             "drivers/core/tests/test_device.c",
-            "drivers/device_number.c",
+            "drivers/device_number.c", "fs/vfs/tests/host/slab.c",
             "drivers/core/driver.c", "drivers/core/device.c",
             "drivers/core/bus.c", "drivers/core/class.c",
             "drivers/bus/platform/platform.c", "drivers/bus/usb/usb.c",

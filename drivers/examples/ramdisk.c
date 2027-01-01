@@ -46,7 +46,17 @@ static block_device_t ram0 = {
 
 int ramdisk_register_driver(void)
 {
-	return driver_register(&ram_driver);
+	int error;
+
+	if (driver_registered(&ram_driver))
+		return 0;
+	if (!blk_reserve_region(&ram_driver, 0, 0, 2))
+		return DEVICE_ERR_NO_SPACE;
+
+	error = driver_register(&ram_driver);
+	if (error)
+		blk_release_region(&ram_driver);
+	return error;
 }
 
 int ramdisk_register(void)

@@ -1,4 +1,6 @@
 #include <drivers.h>
+#include <char_device.h>
+#include <block_device.h>
 #include <pci.h>
 #include <platform.h>
 #include <usb_bus.h>
@@ -7,6 +9,15 @@
 #include <tty.h>
 #include <memdev.h>
 #include <printf.h>
+
+static int device_numbers_init(void)
+{
+	int error = char_number_init();
+
+	if (error)
+		return error;
+	return blk_number_init();
+}
 
 static int buses_init(void)
 {
@@ -61,6 +72,9 @@ int drivers_init(void)
 {
 	int error;
 
+	error = device_numbers_init();
+	if (error)
+		return error;
 	error = buses_init();
 	if (error)
 		return error;

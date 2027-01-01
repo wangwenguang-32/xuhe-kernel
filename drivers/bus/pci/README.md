@@ -8,8 +8,10 @@ publishes PCI functions to the core. A PCI function embeds a
 
 ```text
 drivers_init
+  device_numbers_init -> char_number_init, blk_number_init
   buses_init -> pci_bus_init -> bus_register
   builtin_drivers_init -> ahci_register_driver
+    blk_reserve_region(&ahci_disk_driver, 0, 0, 1 + MBR_PARTITION_COUNT)
     driver_register(&ahci_disk_driver)
     pci_register_driver(&ahci_pci_driver) -> driver_register
   character_devices_init
@@ -31,8 +33,8 @@ entries in one table produce a single probe for the function.
 
 Register a child device's driver before registering its controller driver.
 PCI registration can probe an already enumerated controller immediately.
-AHCI registers `ahci-disk` first so that `blk_publish()` can bind `sda` during
-that probe. Partitions reuse the registered disk driver.
+AHCI reserves five block numbers for `ahci-disk` before driver registration.
+The disk uses the first minor and up to four MBR partitions share the region.
 
 A discovered function has a stable name such as `0000:00:1f.2`.
 `pci_device.device_id` is the PCI product ID. The controller has no device node.

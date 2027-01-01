@@ -152,6 +152,7 @@ int keyboard_register_driver(void)
 int ahci_register_driver(void)
 {
 	assert(driver_find("i8042-keyboard") && !config_reads);
+	assert(blk_reserve_region(&storage, 0, 0, 2));
 	assert(!driver_register(&storage));
 	return pci_register_driver(&controller);
 }
@@ -199,6 +200,10 @@ static void check_boot(void)
 	booting = 1;
 	assert(!drivers_init());
 	assert(device_count_by_driver(driver_find("tty")) == TTY_COUNT + 1);
+	assert(char_device_find("tty1")->device_id == device_id_make(1, 0));
+	assert(char_device_find("tty0")->device_id == device_id_make(1, TTY_COUNT));
+	assert(char_device_find("full")->device_id == device_id_make(2, 2));
+	assert(disk.device_id == device_id_make(1, 0));
 	assert(device_count_by_driver(driver_find("mem")) == 3);
 	assert(device_count_by_driver(&storage) == 1);
 	assert(attempts == 2 && pci_get_device_count() == ARRAY_SIZE(hardware));
@@ -225,6 +230,9 @@ int main(int argc, char **argv)
 		}
 		assert(drivers_init() == DEVICE_ERR_NO_SPACE);
 		assert(driver_find("tty") && !driver_find("mem"));
+		/* The failed mem driver must have released its tentative major. */
+		assert(char_reserve_region(&reserved[0], 0, 0, 1) ==
+		       device_id_make(2, 0));
 		assert(!tty_ready && !config_reads && !device_count());
 		return 0;
 	}
@@ -238,6 +246,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 
+	assert(!blk_number_init());
 	/* An early call must not scan, register the bus or consume the one scan. */
 	assert(pci_register_driver(&controller) == DEVICE_ERR_INVALID);
 	assert(pci_scan_devices() == DEVICE_ERR_INVALID);
@@ -254,6 +263,7 @@ int main(int argc, char **argv)
 	}
 	assert(pci_register_driver(0) == DEVICE_ERR_INVALID);
 	/* Register child ownership before the controller can probe synchronously. */
+	assert(blk_reserve_region(&storage, 0, 0, 2));
 	assert(!driver_register(&storage));
 	assert(!pci_register_driver(&controller));
 	assert(!pci_register_driver(&controller));

@@ -4,12 +4,11 @@
 #include <block_device.h>
 #include <char_device.h>
 #include <list.h>
+#include <slab.h>
 
-/* Minors are allocated from the bottom of the range. At most the interface
- * capacity can be live, even when the reserved range spans all 16 bits. */
-#define DEVICE_REGION_SLOTS                                                    \
-	(MAX_CHAR_DEVICES > MAX_BLOCK_DEVICES ? MAX_CHAR_DEVICES               \
-					      : MAX_BLOCK_DEVICES)
+/* The bitmap bounds a single reservation. Region objects come from Slab. */
+#define DEVICE_REGION_SLOTS \
+	(MAX_CHAR_DEVICES > MAX_BLOCK_DEVICES ? MAX_CHAR_DEVICES : MAX_BLOCK_DEVICES)
 
 struct device_region {
 	uint32_t major;
@@ -20,33 +19,27 @@ struct device_region {
 	struct list_head node;
 
 	uint32_t first_minor;
-	uint32_t reserved_count; /* Zero for an automatically created region. */
+	uint32_t reserved_count;
 	uint32_t used[(DEVICE_REGION_SLOTS + 31) / 32];
 };
 
-/* Each subsystem supplies its own storage. Regions are ordered by major,
- * interfaces by registration order regardless of their major. */
 struct device_number_space {
 	struct list_head regions;
 	struct list_head interfaces;
-	struct device_region *pool;
-	uint32_t capacity;
+	struct kmem_cache region_cache;
 	uint32_t count;
 };
 
-#define DEVICE_NUMBER_SPACE_INIT(name, storage)                                \
+#define DEVICE_NUMBER_SPACE_INIT(name)                                         \
 	{                                                                      \
 		.regions = LIST_HEAD_INIT(name.regions),                       \
 		.interfaces = LIST_HEAD_INIT(name.interfaces),                 \
-		.pool = (storage),                                             \
-		.capacity = sizeof(storage) / sizeof((storage)[0]),            \
 	}
 
-/* A plan borrows an existing region or an unused slot. No state changes
- * until commit. Hold the same local IRQ guard across both calls. */
+/* Keep the same IRQ guard across prepare and commit. A failed publication
+ * can discard the plan without freeing the driver's reservation. */
 struct device_number_plan {
 	struct device_region *region;
-	const struct device_driver *driver;
 	device_id_t id;
 };
 

@@ -236,7 +236,7 @@ GRUB Multiboot2
   → 启动位图分配页表，切换到正式内核页目录
   → 伙伴系统接管 NORMAL 和 HIGHMEM，停用启动位图
   → 建立内核映射窗口，启用高端页分配并初始化堆
-  → 初始化 Platform、PCI、USB 总线
+  → 初始化字符和块设备号空间，再初始化 Platform、PCI、USB 总线
   → 登记键盘、AHCI 磁盘与控制器、TTY 和内存字符设备驱动
   → 发布终端和 null、zero、full 字符设备
   → PCI 枚举、AHCI 探测与磁盘注册

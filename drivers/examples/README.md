@@ -1,7 +1,7 @@
 # 从设备注册到 /dev 读写
 
 先看 [demo.c](demo.c) 的 `main()`，再看 [byte.c](byte.c) 和 [ramdisk.c](ramdisk.c)。
-两个驱动各自持有设备对象和访问接口。测试程序负责挂载文件系统，驱动无需认识路径、inode 或文件描述符。
+示例先调用 `char_number_init()` 和 `blk_number_init()`，再让两个驱动分别预留号段。两个驱动各自持有设备对象和访问接口。测试程序负责挂载文件系统，驱动无需认识路径、inode 或文件描述符。
 
 在仓库根目录运行以下命令，需要 Python 和 Clang。
 
@@ -31,7 +31,7 @@ struct byte_device
 
 [ramdisk.c](ramdisk.c) 用两个独立的静态变量 `ram0_owner` 和 `ram0` 表达同一种关联。
 块层通过 `ram0.node` 维护枚举顺序，通过 `ram0.region_node` 将接口挂入其驱动的号段。
-[号段管理](../README.md#预留与释放)支持自动分配和显式预留。
+驱动需要先[预留号段](../README.md#预留与释放)。传入 `major = 0` 可让系统选择空闲的主设备号。
 
 ```text
 open("/dev/byte0")                      open("/dev/ram0p1")
@@ -81,7 +81,7 @@ struct device {
   静态对象省略这些字段即可。注册成功后，读写回调更新 `private_data` 指向的状态。
 - [设备核心](../core/device.c)检查全局设备名。一个驱动对象的**地址**标识一组设备。
   [驱动注册表](../core/driver.c)在 `driver_register()` 成功时建立 [driver_entry](../core/driver_internal.h)。
-  即使还没有发布设备，也能通过 `driver_registered()` 查询驱动。默认情况下，字符层和块层各自在首个接口成功注册时分配主设备号。
+  即使还没有发布设备，也能通过 `driver_registered()` 查询驱动。字符层和块层分别在预留号段时确定主设备号，在发布接口时分配次设备号。
 - 当前注册在单核上串行进行。重复注册同一个已挂接的接口会保留编号，注销后编号可以复用。
   一批设备逐个注册时，后一个失败会保留之前成功的实例。
 
@@ -129,7 +129,7 @@ controller   struct device
 2. 实现 `byte_read()` 和 `byte_write()`。第一个参数指明本次操作的实例，
    通过 `device->private_data` 取回它的状态。
 3. 创建共享的 `static const struct device_driver` 和 `static const char_operations_t`。
-4. 在 `byte_register_driver()` 中调用 `driver_register(&byte_driver)`，检查返回值。
+4. 在 `byte_register_driver()` 中调用 `char_reserve_region()` 预留两个设备号，然后调用 `driver_register(&byte_driver)`，登记失败时释放号段。
 5. 在 `byte_register_devices()` 中发布实例。设置 `dev.name`、`dev.driver`，再把 `cdev.owner` 指向 `dev`。
    填好 `cdev.private_data` 和 `cdev.operations`，调用 `char_publish(&byte->cdev)` 并检查返回值。
 
@@ -152,7 +152,7 @@ static int32_t byte_write(char_device_t *device, const void *buffer, uint32_t co
 
 [ramdisk.c](ramdisk.c) 的 `ram0` 有 16 个 512 字节扇区。
 为 `block_device_t` 填好 `owner`、`sectors`、`sector_size` 和 `operations`，
-把存储区域交给 `private_data`。整盘的 `parent` 为空。先调用 `ramdisk_register_driver()` 登记驱动，
+把存储区域交给 `private_data`。整盘的 `parent` 为空。先调用 `ramdisk_register_driver()` 为整盘和一个分区预留两个块设备号并登记驱动，
 成功后由 `ramdisk_register()` 调用 `blk_publish()` 发布整盘。
 
 ```c

@@ -1,3 +1,4 @@
+#include <common.h>
 #include <char_device.h>
 #include <device.h>
 #include <memdev.h>
@@ -80,12 +81,22 @@ static struct {
 
 int memdev_register_driver(void)
 {
-	return driver_register(&mem_driver);
+	int error;
+
+	if (driver_registered(&mem_driver))
+		return 0;
+	if (!char_reserve_region(&mem_driver, 0, 0, ARRAY_SIZE(devices)))
+		return DEVICE_ERR_NO_SPACE;
+
+	error = driver_register(&mem_driver);
+	if (error)
+		char_release_region(&mem_driver);
+	return error;
 }
 
 int memdev_register(void)
 {
-	for (uint32_t i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
+	for (uint32_t i = 0; i < ARRAY_SIZE(devices); i++) {
 		int error;
 
 		devices[i].cdev.owner = &devices[i].dev;

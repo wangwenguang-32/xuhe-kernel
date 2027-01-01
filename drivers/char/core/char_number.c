@@ -3,10 +3,11 @@
 #include <common.h>
 #include <device.h>
 #include <irqflags.h>
+#include <slab.h>
+#include <list.h>
 
-static struct device_region regions[MAX_CHAR_DEVICES];
 static struct device_number_space numbers =
-	DEVICE_NUMBER_SPACE_INIT(numbers, regions);
+	DEVICE_NUMBER_SPACE_INIT(numbers);
 static char_device_t *last;
 
 char_device_t *char_device_find(const char *name)
@@ -89,13 +90,13 @@ uint32_t char_device_count(void)
 	return total;
 }
 
-int char_device_registered(const char_device_t *dev)
+int32_t char_device_registered(const char_device_t *dev)
 {
 	return dev && dev->device_id &&
 	       char_device_lookup(dev->device_id) == dev;
 }
 
-int char_prepare_id_locked(const struct device_driver *driver,
+int32_t char_prepare_id_locked(const struct device_driver *driver,
 			   struct device_number_plan *plan)
 {
 	return device_number_prepare_locked(&numbers, driver, plan);
@@ -118,15 +119,15 @@ device_id_t char_reserve_region(const struct device_driver *driver,
 				     count);
 }
 
-int char_release_region(const struct device_driver *driver)
+int32_t char_release_region(const struct device_driver *driver)
 {
 	return device_region_release(&numbers, driver);
 }
 
-int char_device_pin(char_device_t *dev)
+int32_t char_device_pin(char_device_t *dev)
 {
 	uint32_t flags = local_irq_save();
-	int error = -1;
+	int32_t error = -1;
 
 	if (dev && lookup_locked(dev->device_id) == dev &&
 	    dev->users != UINT32_MAX) {
@@ -146,10 +147,10 @@ void char_device_unpin(char_device_t *dev)
 	local_irq_restore(flags);
 }
 
-int char_unregister(char_device_t *dev)
+int32_t char_unregister(char_device_t *dev)
 {
 	uint32_t flags = local_irq_save();
-	int error = CHAR_ERR_NO_DEVICE;
+	int32_t error = CHAR_ERR_NO_DEVICE;
 
 	if (!dev || lookup_locked(dev->device_id) != dev)
 		goto out;
@@ -165,4 +166,12 @@ int char_unregister(char_device_t *dev)
 out:
 	local_irq_restore(flags);
 	return error;
+}
+
+int char_number_init(void)
+{
+	if (numbers.region_cache.object_size)
+		return 0;
+	return kmem_cache_init(&numbers.region_cache, "char_device_number",
+			       sizeof(struct device_region), 8);
 }

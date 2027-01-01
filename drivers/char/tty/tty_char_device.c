@@ -51,7 +51,17 @@ static struct tty_device active_device;
 
 int tty_register_driver(void)
 {
-	return driver_register(&tty_driver);
+	int error;
+
+	if (driver_registered(&tty_driver))
+		return 0;
+	if (!char_reserve_region(&tty_driver, 0, 0, TTY_COUNT + 1U))
+		return DEVICE_ERR_NO_SPACE;
+
+	error = driver_register(&tty_driver);
+	if (error)
+		char_release_region(&tty_driver);
+	return error;
 }
 
 int tty_register_device(void)

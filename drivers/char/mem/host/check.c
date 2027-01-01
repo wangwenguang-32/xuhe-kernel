@@ -203,6 +203,7 @@ int main(int argc, char **argv)
 	const uint32_t counts[] = {1, 7, 513};
 	int step = argc == 2 ? atoi(argv[1]) : -1;
 
+	EXPECT(char_number_init(), 0);
 	EXPECT(memdev_register(), CHAR_ERR_INVALID);
 	EXPECT(driver_count(), 0);
 	EXPECT(memdev_register_driver(), 0);

@@ -14,7 +14,7 @@ def main():
             "clang", "-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I", "fs/vfs/tests/host", "-idirafter", "include",
             "drivers/block/tests/test_io.c", "drivers/block/tests/host_pages.c",
-            "drivers/device_number.c",
+            "drivers/device_number.c", "fs/vfs/tests/host/slab.c",
             "drivers/char/core/char_number.c",
             "drivers/core/driver.c", "drivers/core/device.c",
             "drivers/core/bus.c", "drivers/core/class.c",

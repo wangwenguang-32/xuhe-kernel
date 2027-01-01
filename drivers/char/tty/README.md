@@ -1,7 +1,7 @@
 # Fixed virtual terminals
 
-`tty_register_driver()` registers the shared driver during built-in driver
-initialization. Each of the six static tty_t objects has independent read/write
+`tty_register_driver()` reserves `TTY_COUNT + 1` character device numbers
+and registers the shared driver. Each of the six static tty_t objects has independent read/write
 queues, termios defaults and a console index. `tty_init()` initializes them once
 and preserves the boot display and queued input if called again.
 `tty_register_device()` then publishes tty1 through tty6 and tty0 using

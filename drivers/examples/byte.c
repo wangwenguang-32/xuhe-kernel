@@ -1,3 +1,4 @@
+#include <common.h>
 #include <char_device.h>
 #include <device.h>
 #include "examples.h"
@@ -52,12 +53,22 @@ static struct byte_device {
 
 int byte_register_driver(void)
 {
-	return driver_register(&byte_driver);
+	int error;
+
+	if (driver_registered(&byte_driver))
+		return 0;
+	if (!char_reserve_region(&byte_driver, 0, 0, ARRAY_SIZE(devices)))
+		return DEVICE_ERR_NO_SPACE;
+
+	error = driver_register(&byte_driver);
+	if (error)
+		char_release_region(&byte_driver);
+	return error;
 }
 
 int byte_register_devices(void)
 {
-	for (uint32_t i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
+	for (uint32_t i = 0; i < ARRAY_SIZE(devices); i++) {
 		struct byte_device *byte = &devices[i];
 		int error;
 

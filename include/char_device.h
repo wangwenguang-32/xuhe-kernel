@@ -50,7 +50,10 @@ int char_publish(char_device_t *device);
 /* Detach an idle interface only. Its owner remains in the device model. */
 int char_unregister(char_device_t *device);
 
-/* Optional reservation before first registration. Major 0 requests a free
+/* Initialize this namespace after the heap and before reserving numbers. */
+int char_number_init(void);
+
+/* Required before the first interface. Major 0 requests a free
  * major. The result is the first ID in the range, or DEVICE_ID_INVALID.
  * A reservation stays in effect until released with no attached interfaces. */
 device_id_t char_reserve_region(const struct device_driver *driver,

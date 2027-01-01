@@ -75,31 +75,54 @@ def parse(file):
 def check_ahci_registration(functions):
     # An existing PCI device may trigger probe before pci_register_driver returns.
     state = {'pci_bus_type': object(), 'ahci_disk_driver': object(),
-             'ahci_pci_driver': object(), 'DEVICE_ERR_INVALID': -1}
-    registered = []
+             'ahci_pci_driver': object(), 'DEVICE_ERR_INVALID': -1,
+             'DEVICE_ERR_NO_SPACE': -6, 'MBR_PARTITION_COUNT': 4}
+    registered = set()
+    regions = {}
+
+    def reserve(driver, major, first, count):
+        owner = unwrap(driver)
+        if not room or owner in regions:
+            return 0
+        regions[owner] = (major, first, count)
+        return 1 << 16
+
+    def release(driver):
+        del regions[unwrap(driver)]
+        return 0
 
     def register_disk(driver):
-        assert unwrap(driver) is state['ahci_disk_driver']
         if not space:
             return -6
-        registered.append(unwrap(driver))
+        registered.add(unwrap(driver))
         return 0
 
     def register_controller(driver):
         assert unwrap(driver) is state['ahci_pci_driver']
         assert state['ahci_disk_driver'] in registered
-        registered.append(unwrap(driver))
+        # An immediate probe must be able to publish the disk and four partitions.
+        assert regions[state['ahci_disk_driver']] == (0, 0, 5)
+        registered.add(unwrap(driver))
         return 0
 
     registry = PCIInterpreter(functions, {
         'bus_registered': lambda bus: ready and unwrap(bus) is state['pci_bus_type'],
+        'driver_registered': lambda drv: unwrap(drv) in registered,
+        'blk_reserve_region': reserve,
+        'blk_release_region': release,
         'driver_register': register_disk, 'pci_register_driver': register_controller,
     }, state)
-    ready, space = False, True
-    assert registry.call('ahci_register_driver', []) == -1 and not registered
-    ready, space = True, False
-    assert registry.call('ahci_register_driver', []) == -6 and not registered
+    ready, room, space = False, True, True
+    assert registry.call('ahci_register_driver', []) == -1
+    assert not registered and not regions
+    ready, room = True, False
+    assert registry.call('ahci_register_driver', []) == -6
+    assert not registered and not regions
+    room, space = True, False
+    assert registry.call('ahci_register_driver', []) == -6
+    assert not registered and not regions
     space = True
+    assert registry.call('ahci_register_driver', []) == 0
     assert registry.call('ahci_register_driver', []) == 0
     assert state['ahci_pci_driver'] in registered
 
@@ -112,7 +135,7 @@ def main():
             '-fno-builtin-printf', '-I', 'fs/vfs/tests/host', '-I', 'drivers/block',
             '-idirafter', 'include', 'drivers/bus/pci/tests/test_pci.c',
             'drivers/bus/pci/bus.c', 'drivers/bus/pci/driver.c',
-            'drivers/bus/pci/scan.c', 'drivers/device_number.c',
+            'drivers/bus/pci/scan.c', 'drivers/device_number.c', 'fs/vfs/tests/host/slab.c',
             'drivers/drivers_init.c', 'drivers/bus/platform/platform.c',
             'drivers/bus/usb/usb.c',
             'drivers/char/core/char_number.c', 'drivers/char/core/char_device.c',

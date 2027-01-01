@@ -261,10 +261,12 @@ static void check_device_ids(int disks_first)
 	CHECK(char_publish(&extra) == CHAR_ERR_EXISTS);
 	CHECK(!extra.device_id && !char_device_find("sda"));
 	extra.owner->name = "null2";
+	/* mem owns exactly three minors. Retry with a driver that has space. */
+	CHECK(char_publish(&extra) == CHAR_ERR_NO_SPACE);
+	CHECK(!extra.device_id && !device_find("null2"));
+	extra.owner->driver = &disk_driver;
 	CHECK(char_publish(&extra) == 0);
-	CHECK(device_id_major(extra.device_id) ==
-	      device_id_major(first->device_id));
-	CHECK(device_id_minor(extra.device_id) == 3);
+	CHECK(extra.device_id == device_id_make(2, 0));
 	second_disk = disk;
 	second_disk.name = NULL;
 	second_disk.owner = &second_owner;
@@ -454,8 +456,11 @@ int main(int argc, char **argv)
 	int disks_first = argc == 2 && strcmp(argv[1], "--disks-first") == 0;
 	int chars_first = argc == 2 && strcmp(argv[1], "--chars-first") == 0;
 
+	CHECK(!char_number_init() && !blk_number_init());
 	CHECK(!driver_register(&disk_driver));
+	CHECK(blk_reserve_region(&disk_driver, 0, 0, 4));
 	CHECK(!memdev_register_driver());
+	CHECK(char_reserve_region(&disk_driver, 0, 0, 3));
 	CHECK(!device_count() && !char_device_count() && !blk_device_count());
 	check_mount();
 	check_walk();

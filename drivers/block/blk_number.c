@@ -4,9 +4,8 @@
 #include <device.h>
 #include <irqflags.h>
 
-static struct device_region regions[MAX_BLOCK_DEVICES];
 static struct device_number_space numbers =
-	DEVICE_NUMBER_SPACE_INIT(numbers, regions);
+	DEVICE_NUMBER_SPACE_INIT(numbers);
 static block_device_t *last;
 
 block_device_t *blk_device_find(const char *name)
@@ -185,4 +184,12 @@ int blk_unregister(block_device_t *dev)
 out:
 	local_irq_restore(flags);
 	return error;
+}
+
+int blk_number_init(void)
+{
+	if (numbers.region_cache.object_size)
+		return 0;
+	return kmem_cache_init(&numbers.region_cache, "block_device_number",
+			       sizeof(struct device_region), 8);
 }

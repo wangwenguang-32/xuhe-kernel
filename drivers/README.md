@@ -53,12 +53,13 @@ drivers/
 
 [drivers_init()](drivers_init.c) 按以下顺序执行，任一步返回错误时停止后续步骤。
 
-1. `buses_init()` 依次调用 `platform_bus_init()`、`pci_bus_init()` 和 `usb_bus_init()`，向设备核心登记总线类型。
-2. `builtin_drivers_init()` 注册键盘、AHCI 磁盘与控制器、TTY 和内存字符设备驱动。
-   [AHCI](storage/ahci/ahci.c) 先注册 `ahci-disk`，再注册 PCI 驱动 `ahci`。如果已经枚举到控制器，
+1. `device_numbers_init()` 先调用 `char_number_init()` 和 `blk_number_init()`，分别初始化号段对象的 Slab 缓存。
+2. `buses_init()` 依次调用 `platform_bus_init()`、`pci_bus_init()` 和 `usb_bus_init()`，向设备核心登记总线类型。
+3. `builtin_drivers_init()` 注册键盘、AHCI 磁盘与控制器、TTY 和内存字符设备驱动。
+   [AHCI](storage/ahci/ahci.c) 先为整盘和四个 MBR 主分区预留五个块设备号，登记 `ahci-disk`，再注册 PCI 驱动 `ahci`。如果已经枚举到控制器，
    注册 PCI 驱动时就可能进入 `probe()` 并发布磁盘。
-3. `character_devices_init()` 初始化 TTY，发布终端和 `null`、`zero`、`full` 字符接口。
-4. `pci_scan_devices()` 枚举 PCI 设备。设备发布时，核心尝试绑定已注册的驱动。
+4. `character_devices_init()` 初始化 TTY，发布终端和 `null`、`zero`、`full` 字符接口。
+5. `pci_scan_devices()` 枚举 PCI 设备。设备发布时，核心尝试绑定已注册的驱动。
 
 [内核入口](../init/main.c) 等 APIC 初始化成功后才调用 `platform_devices_init()`。
 这样，PS/2 键盘进入 `probe` 并启用 IRQ1 时，IOAPIC 已经就绪。
@@ -71,7 +72,8 @@ drivers/
 | 总线设备 | 先注册总线，`dev->driver` 留空 | `bus_register_device()` 发布硬件。设备和驱动谁先到都可以，由总线匹配并探测 |
 | 无总线设备 | 发布前必须用 `driver_register()` 登记 `dev->driver` 指向的描述对象 | `device_register()` 检查驱动并直接绑定，缺少注册时返回 `DEVICE_ERR_INVALID` |
 
-以 `mem` 为例，`memdev_register_driver()` 只登记一个驱动。随后 `memdev_register()` 调用
+内置驱动先预留号段，再登记驱动。登记失败时归还刚预留的号段。TTY 为六个终端和 `tty0` 预留七个字符设备号。
+`memdev_register_driver()` 预留三个字符设备号并登记 `mem` 驱动。随后 `memdev_register()` 调用
 `char_publish()` 发布 `null`、`zero`、`full`。三个设备共用同一个驱动条目。
 
 ## 从总线设备到 /dev
@@ -211,9 +213,9 @@ PS/2 控制器若需要键盘和鼠标共享，可提取到 `input/serio/`。
 - 接口的 `node` 另行维护本类的注册顺序。按名称查找和按下标枚举使用这条链表。
   即使多个驱动交替注册，DevFS 仍按注册顺序先列字符节点，再列块节点。
 
-默认从 `1:0` 开始分配。新驱动取得最小的空闲主设备号，同一驱动优先取得号段内最小的空闲次设备号。
-位图使用相对于 `first_minor` 的偏移，首个次设备号可以为 65535。位图只需覆盖本类可能同时注册的接口数。
-号段中的空位与全局接口容量独立检查。
+驱动必须在发布接口前预留号段。自动选择主设备号时，按预留顺序分配最小空闲主设备号。
+注册接口时分配号段内最小的空闲次设备号。位图使用相对于 `first_minor` 的偏移，起始编号可以为 65535。
+每个号段最多包含 `DEVICE_REGION_SLOTS` 个编号，当前为 32。字符和块接口可以共享同一驱动，但需要分别预留。
 
 [可运行的示例](examples/README.md) 同时发布了四个设备。
 
@@ -244,7 +246,7 @@ PS/2 控制器若需要键盘和鼠标共享，可提取到 `input/serio/`。
 
 ### 预留与释放
 
-需要固定编号时，在该驱动的首个接口注册前预留号段。下例为串口驱动预留字符设备号 `4:64` 到 `4:67`。
+可由系统分配主设备号，也可以指定固定编号。下例为串口驱动预留字符设备号 `4:64` 到 `4:67`。
 
 ```c
 device_id_t base = char_reserve_region(&uart_driver, 4, 64, 4);
@@ -259,13 +261,12 @@ if (base == DEVICE_ID_INVALID)
 | 释放空号段 | `char_release_region(driver)` | `blk_release_region(driver)` |
 
 传入 `major = 0` 可自动选择空闲主设备号。预留成功返回首个设备号，越界、同一驱动重复预留、
-主设备号已占用或号段表已满时返回 `DEVICE_ID_INVALID`。一个主设备号只属于一个驱动，
+主设备号已占用或号段对象分配失败时返回 `DEVICE_ID_INVALID`。一个主设备号只属于一个驱动，
 预留范围限定该驱动可分配的次设备号。预留本身不创建设备，也不占用接口名。
-字符和块设备的号段表容量分别为 `MAX_CHAR_DEVICES`、`MAX_BLOCK_DEVICES`。
-MBR 扫描会预先检查整个分区批次所需的设备模型空位、块接口空位和号段余量。
+每个号段对象从本类的 Slab 缓存动态分配。MBR 扫描会预先检查整批分区所需的设备模型空位和号段余量。
 
 注销接口会清除其设备号、链表节点及最近一次查找缓存，释放的次设备号可再次分配。
-自动号段在最后一个接口注销时释放，显式预留的号段需要调用 `*_release_region()` 释放。
+注销最后一个接口后仍保留号段。调用 `*_release_region()` 释放空号段后，再次注册接口前需要重新预留。
 所属的 `struct device` 仍然有效，可以用 `char_register()` 或 `blk_register()` 再次挂接接口。
 
 当前按单核串行管理，注册和注销应与 I/O、目录遍历及分区扫描串行执行。设备核心保持常驻，
