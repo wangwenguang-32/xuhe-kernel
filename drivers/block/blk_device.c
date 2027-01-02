@@ -54,7 +54,7 @@ static int register_interface(block_device_t *dev, int publish_owner)
 	    device_node_check_name(name))
 		goto out;
 	if (publish_owner) {
-		if (owner->state != DEVICE_NEW)
+		if (owner->state != DEVICE_NEW || owner->bus)
 			goto out;
 	} else if (!device_registered(owner) || owner->state != DEVICE_ACTIVE) {
 		goto out;
@@ -83,11 +83,15 @@ static int register_interface(block_device_t *dev, int publish_owner)
 	if (publish_owner) {
 		const struct device_driver *original = owner->driver;
 		struct device *old_parent = owner->parent;
+		const struct device_class *old_class = owner->dev_class;
 
 		owner->driver = driver;
 		if (dev->parent)
 			owner->parent = dev->parent->owner;
-		if (device_register(owner, &block_class)) {
+		if (!old_class)
+			owner->dev_class = &block_class;
+		if (device_register(owner)) {
+			owner->dev_class = old_class;
 			owner->driver = original;
 			owner->parent = old_parent;
 			goto out;

@@ -1,5 +1,7 @@
 # 序核 · Xuhe Kernel
 
+[模块与会话导航](SESSIONS.md) · [开发协作约定](AGENTS.md)
+
 **序核（`xuhe-kernel`）是一个面向学习与实验的 x86 32 位操作系统内核，使用 C 和 GNU 汇编开发，通过 GRUB Multiboot2 引导。**
 
 “序”取建立秩序之意：内核通过内存管理、任务调度、设备与文件系统，为程序组织资源和执行环境。项目目前以 QEMU 的 Q35 单核环境为主要运行目标，采用高半区内核布局，并提供一个编译进内核镜像的用户态 init 示例。
@@ -279,7 +281,7 @@ init 中另有一个三页栈增长示例；在实际构建、启动并通过测
 [user init] stack growth passed.
 ```
 
-主机端对应的源码回归为 `python mm/test_stack_growth.py`。其页分配、IRQ 和页表访问后端为模拟实现，不能代替 QEMU 中的异常返回、CR3 和实际指令执行验证。
+该示例位于 [init/user_init.S](init/user_init.S)。当前仓库没有独立的栈增长主机测试。可先按[内存管理说明](mm/README.md)检查 C 接口，再在 QEMU 中验证异常返回、CR3 和实际指令执行。
 
 ## 测试与验证
 
@@ -295,7 +297,9 @@ python -m pip install pycparser
 
 | 覆盖内容 | 命令 |
 | --- | --- |
-| 用户栈增长、保护间隔、失败回滚、fork/COW 和系统调用用户复制 | `python mm/test_stack_growth.py` |
+| 块设备范围、缓存与回写 | `python -B drivers/block/tests/run.py` |
+| 内存字符设备 | `python -B drivers/char/mem/test_memdev.py` |
+| DevFS 字符和块节点 | `python -B fs/devfs/test_readdir.py --blocks` |
 | 设备拓扑、分类、总线匹配与注册容量 | `python drivers/core/tests/run.py` |
 | PCI 枚举、驱动匹配、AHCI 地址交接和分区拓扑 | `python drivers/bus/pci/test_pci.py` |
 | APIC、定时器与调度 tick 边界 | `python arch/apic/test_apic.py` |

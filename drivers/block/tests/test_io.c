@@ -196,7 +196,8 @@ int main(void)
 	assert(blk_device_region_reserve(&driver, 0, 0, 3));
 	assert(blk_publish(&first) == 0 && blk_publish(&part) == 0);
 	assert(host_pages_in_use());
-	assert(device_register(&second_owner, &block_class) == 0);
+	second_owner.dev_class = &block_class;
+	assert(device_register(&second_owner) == 0);
 	assert(!blk_device_find("b") && blk_register(&second) == 0);
 	check_io();
 	check_default_disk();

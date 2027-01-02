@@ -1,5 +1,5 @@
 /* Real enumeration, binding and block registration with simulated config I/O. */
-#include <device.h>
+#include "../../../core/tests/collect.h"
 #include <assert.h>
 #include <pci.h>
 #include <block_device.h>
@@ -285,11 +285,16 @@ int main(int argc, char **argv)
 	assert(!second->dev.driver && second->dev.probe_error == -18);
 	assert(second->dev.state == DEVICE_REGISTERED);
 	assert(device_count_by_driver(&controller.driver) == 1);
-	assert(device_get_by_driver(&controller.driver, 0) == &first->dev);
-	assert(device_get_child(&first->dev, 0) == disk.owner);
+	struct device_snapshot seen = {0};
+	assert(!driver_for_each_device(&controller.driver, &seen, collect_device));
+	assert(seen.count == 1 && seen.items[0] == &first->dev);
+	seen.count = 0;
+	assert(!device_for_each_child(&first->dev, &seen, collect_device));
+	assert(seen.count == 1 && seen.items[0] == disk.owner);
 	assert(!blk_publish(&part) && part.owner->parent == disk.owner);
-	assert(device_get_child(disk.owner, 0) == part.owner);
-	assert(!device_get_child(disk.owner, 1));
+	seen.count = 0;
+	assert(!device_for_each_child(disk.owner, &seen, collect_device));
+	assert(seen.count == 1 && seen.items[0] == part.owner);
 	assert(disk.device_id == device_id_make(1, 0));
 	assert(part.device_id == device_id_make(1, 1));
 	assert(blk_device_lookup(part.device_id) == &part);

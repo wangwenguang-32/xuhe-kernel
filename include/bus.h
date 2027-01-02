@@ -26,11 +26,9 @@ struct bus_type {
 /* Register the bus before adding drivers or devices. Reusing the same
  * descriptor is safe. A different descriptor must use a different name. */
 int bus_register(const struct bus_type *bus);
-int bus_registered(const struct bus_type *bus);
+
 const struct bus_type *bus_find(const char *name);
-/* Bus adapters register unbound hardware with a registered bus.
- * Success means published. Binding status lives in state and probe_error. */
-int bus_register_device(struct device *dev);
+int bus_registered(const struct bus_type *bus);
 
 #ifdef __cplusplus
 }

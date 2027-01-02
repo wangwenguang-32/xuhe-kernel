@@ -1,4 +1,5 @@
 #include <device.h>
+#include "collect.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,37 @@ static int disk_write(block_device_t *disk, uint64_t lba, uint32_t count,
 	abort();
 }
 
+struct driver_snapshot {
+	const struct device_driver *items[MAX_DEVICE_DRIVERS + MAX_BUS_DRIVERS];
+	uint32_t count;
+};
+
+static int collect_driver(const struct device_driver *drv, void *data)
+{
+	struct driver_snapshot *snapshot = data;
+
+	assert(snapshot->count < MAX_DEVICE_DRIVERS + MAX_BUS_DRIVERS);
+	snapshot->items[snapshot->count++] = drv;
+	return 0;
+}
+
+static struct device_snapshot bound_to(const struct device_driver *drv)
+{
+	struct device_snapshot seen = {0};
+
+	assert(!driver_for_each_device(drv, &seen, collect_device));
+	assert(seen.count == device_count_by_driver(drv));
+	return seen;
+}
+
+static struct device_snapshot children_of(const struct device *parent)
+{
+	struct device_snapshot seen = {0};
+
+	assert(!device_for_each_child(parent, &seen, collect_device));
+	return seen;
+}
+
 static const char_operations_t char_ops = {.read = read_byte};
 static const block_operations_t disk_ops = {.read = disk_read,
 					    .write = disk_write};
@@ -65,7 +97,8 @@ static void check_explicit_registration(void)
 		.operations = &disk_ops,
 	};
 
-	assert(device_register(&owner, &char_class) == DEVICE_ERR_INVALID);
+	owner.dev_class = &char_class;
+	assert(device_register(&owner) == DEVICE_ERR_INVALID);
 	assert(char_publish(&port) == CHAR_ERR_INVALID);
 	assert(blk_publish(&disk) < 0);
 	assert(!driver_count() && !device_count());
@@ -88,8 +121,8 @@ static void check_explicit_registration(void)
 	assert(!char_publish(&port) && !blk_publish(&disk));
 	assert(port.device_id == device_id_make(1, 0));
 	assert(disk.device_id == device_id_make(1, 0));
-	assert(device_get_by_driver(&stream, 0) == &owner);
-	assert(device_get_by_driver(&storage, 0) == &disk_owner);
+	assert(bound_to(&stream).items[0] == &owner);
+	assert(bound_to(&storage).items[0] == &disk_owner);
 	assert(driver_count() == 2 && device_count() == 2);
 	puts("Publication: missing drivers rejected without side effects, retry passed");
 }
@@ -115,15 +148,23 @@ static void check_drivers(void)
 	static char_device_t c = {.owner = &c_owner};
 	uint8_t out;
 
-	assert(!device_count() && !device_get(0));
+	struct device_snapshot seen = {0};
+	struct driver_snapshot registered = {0};
+
+	assert(!device_for_each(&seen, collect_device) && !seen.count);
+	assert(!driver_for_each(&registered, collect_driver) && !registered.count);
+	assert(device_for_each(NULL, NULL) == DEVICE_ERR_INVALID);
+	assert(driver_for_each(NULL, NULL) == DEVICE_ERR_INVALID);
+	assert(!device_count());
 	assert(!device_find(NULL) && !char_device_lookup(0) &&
 	       !blk_device_lookup(0));
-	assert(!driver_count() && !driver_get(0));
+	assert(!driver_count());
 	assert(!driver_find(NULL) && !driver_find(""));
 	assert(!driver_find("missing"));
-	assert(!device_count_by_driver(NULL) && !device_get_by_driver(NULL, 0));
+	assert(!device_count_by_driver(NULL));
+	assert(driver_for_each_device(NULL, &seen, collect_device) == DEVICE_ERR_INVALID);
 	assert(!device_class_find(NULL) && !device_count_by_class(NULL));
-	assert(!device_get_by_class(NULL, 0));
+	assert(class_for_each_device(NULL, &seen, collect_device) == DEVICE_ERR_INVALID);
 	assert(driver_register(NULL) == DEVICE_ERR_INVALID);
 	assert(driver_register(&unnamed) == DEVICE_ERR_INVALID);
 	assert(!char_device_find(NULL) && !blk_device_find(NULL));
@@ -171,23 +212,28 @@ static void check_drivers(void)
 	assert(char_device_lookup(c.device_id) == &c);
 	assert(char_device_find("c") == &c && device_find("c") == c.owner);
 	assert(!blk_device_find("c"));
-	assert(device_count() == 3 && device_get(2) == c.owner);
+	assert(!device_for_each(&seen, collect_device));
+	assert(device_count() == 3 && seen.count == 3);
+	assert(seen.items[0] == a.owner && seen.items[1] == b.owner &&
+	       seen.items[2] == c.owner);
 	/* Global order is a, b, c. Only a and c belong to stream. */
 	assert(driver_count() == 2 && driver_find("stream") == &stream);
-	assert(driver_get(0) == &stream && driver_get(1) == &other);
-	assert(!driver_get(2) && !driver_get(UINT32_MAX));
+	assert(!driver_for_each(&registered, collect_driver));
+	assert(registered.count == 2 && registered.items[0] == &stream &&
+	       registered.items[1] == &other);
 	assert(a.owner->dev_class == &char_class);
-	assert(device_get_by_class(&char_class, 1) == b.owner);
+	seen.count = 0;
+	assert(!class_for_each_device(&char_class, &seen, collect_device));
+	assert(seen.count == 3 && seen.items[1] == b.owner);
 	assert(char_publish(&a) == 0 && driver_register(&stream) == 0);
 	assert(device_count_by_driver(&stream) == 2);
-	assert(device_get_by_driver(&stream, 0) == a.owner);
-	assert(device_get_by_driver(&stream, 1) == c.owner);
-	assert(!device_get_by_driver(&stream, 2));
-	assert(!device_get_by_driver(&stream, UINT32_MAX));
+	assert(bound_to(&stream).items[0] == a.owner);
+	assert(bound_to(&stream).items[1] == c.owner);
+	assert(bound_to(&stream).count == 2);
 	assert(a.owner->driver_node.next == &c.owner->driver_node);
 	assert(c.owner->driver_node.prev == &a.owner->driver_node);
 	assert(device_count_by_driver(&other) == 1);
-	assert(device_get_by_driver(&other, 0) == b.owner);
+	assert(bound_to(&other).items[0] == b.owner);
 	puts("Drivers: identity, validation, private data and ID reuse passed");
 }
 
@@ -225,9 +271,9 @@ static void check_driver_registry(void)
 	assert(driver_count() == 1 && !device_count());
 	assert(!char_device_count() && !blk_device_count());
 	assert(!device_count_by_driver(&stream));
-	assert(!device_get_by_driver(&stream, 0));
+	assert(!bound_to(&stream).count);
 	assert(!char_device_lookup(device_id_make(1, 0)));
-	assert(!device_get_by_driver(&same_name, 0));
+	assert(driver_for_each_device(&same_name, NULL, collect_device) == DEVICE_ERR_INVALID);
 
 	/* A registered descriptor with an identical name is not interchangeable. */
 	assert(char_device_region_reserve(&same_name, 0, 0, 1));
@@ -235,17 +281,20 @@ static void check_driver_registry(void)
 	assert(!driver_registered(&same_name));
 	assert(char_publish(&first) == CHAR_ERR_INVALID);
 	assert(!first.device_id && first_owner.state == DEVICE_NEW);
+	assert(!first_owner.dev_class);
 	assert(!device_count() && driver_count() == 1);
 	assert(!driver_register(&same_name));
 
 	/* Major numbers follow reservation order, independently of driver order. */
 	assert(char_publish(&first) == 0 && char_publish(&second) == 0);
 	assert(driver_count() == 2 && driver_find("stream") == &stream);
-	assert(driver_get(1) == &same_name);
+	struct driver_snapshot registered = {0};
+	assert(!driver_for_each(&registered, collect_driver));
+	assert(registered.count == 2 && registered.items[1] == &same_name);
 	assert(first.device_id == device_id_make(1, 0));
 	assert(second.device_id == device_id_make(2, 0));
-	assert(device_get_by_driver(&stream, 0) == second.owner);
-	assert(device_get_by_driver(&same_name, 0) == first.owner);
+	assert(bound_to(&stream).items[0] == second.owner);
+	assert(bound_to(&same_name).items[0] == first.owner);
 	assert(char_device_lookup(device_id_make(1, 0)) == &first);
 	assert(char_device_lookup(device_id_make(2, 0)) == &second);
 	assert(!char_device_lookup(device_id_make(2, 1)));
@@ -264,7 +313,7 @@ static void check_driver_registry(void)
 	extra.owner->driver = &stream;
 	assert(char_publish(&extra) == 0);
 	assert(extra.device_id == device_id_make(2, 1));
-	assert(device_get_by_driver(&stream, 1) == extra.owner);
+	assert(bound_to(&stream).items[1] == extra.owner);
 	puts("Driver registry: descriptor identity, empty lists and capacity passed");
 }
 
@@ -396,7 +445,8 @@ static void check_region_capacity(void)
 	assert(char_device_region_reserve(&stream, DEVICE_NUMBER_MAX,
 				   device_id_minor(base), MAX_CHAR_DEVICES) == base);
 	assert(!driver_register(&stream));
-	assert(!device_register(&owner, &char_class));
+	owner.dev_class = &char_class;
+	assert(!device_register(&owner));
 	for (uint32_t i = 0; i < MAX_CHAR_DEVICES; i++) {
 		ports[i].owner = &owner;
 		ports[i].name = names[i];
@@ -532,17 +582,17 @@ static void check_partitions(void)
 	assert(a->owner->driver == &storage && b->owner->driver == &storage);
 	assert(a->owner->parent == disk.owner &&
 	       b->owner->parent == disk.owner);
-	assert(device_get_child(disk.owner, 0) == a->owner);
-	assert(device_get_child(disk.owner, 1) == b->owner);
-	assert(!device_get_child(disk.owner, 2));
+	assert(children_of(disk.owner).items[0] == a->owner);
+	assert(children_of(disk.owner).items[1] == b->owner);
+	assert(children_of(disk.owner).count == 2);
 	assert(a->device_id == device_id_make(1, 1));
 	assert(b->device_id == device_id_make(1, 2) && b->start_lba == 9);
 	assert(partition_scan_mbr(disk.device_id) < 0 && device_count() == 4);
 	assert(driver_count() == 2 && !driver_find(wrong.name));
 	assert(device_count_by_driver(&storage) == 3);
-	assert(device_get_by_driver(&storage, 0) == disk.owner);
-	assert(device_get_by_driver(&storage, 1) == a->owner);
-	assert(device_get_by_driver(&storage, 2) == b->owner);
+	assert(bound_to(&storage).items[0] == disk.owner);
+	assert(bound_to(&storage).items[1] == a->owner);
+	assert(bound_to(&storage).items[2] == b->owner);
 	puts("Partitions: name conflict, retry, driver inheritance and offsets passed");
 }
 
@@ -572,14 +622,16 @@ static void check_partition_capacity(void)
 		snprintf(names[i], sizeof(names[i]), "plain%u", i);
 		plain[i].name = names[i];
 		plain[i].driver = &storage;
-		assert(!device_register(&plain[i], &block_class));
+		plain[i].dev_class = &block_class;
+		assert(!device_register(&plain[i]));
 	}
 	assert(device_class_slots_free() == 1 && blk_device_count() == 1);
 	assert(partition_scan_mbr(disk.device_id) < 0);
 	assert(device_class_slots_free() == 1 && blk_device_count() == 1);
 	assert(!device_find("sda1") && !blk_device_find("sda1"));
-	assert(!device_get_child(&disk_owner, 0));
-	assert(!device_register(&last, &block_class));
+	assert(children_of(&disk_owner).count == 0);
+	last.dev_class = &block_class;
+	assert(!device_register(&last));
 	assert(!device_class_slots_free());
 	assert(!char_register(&control) && char_device_count() == 1);
 	assert(!device_class_slots_free() && device_count() == MAX_DEVICES);
@@ -689,7 +741,12 @@ static void check_capacity(void)
 		assert(blk_publish(&disks[i]) == 0);
 	}
 	assert(blk_publish(&overflow_disk) < 0 && !overflow_disk.device_id);
-	assert(device_count() == MAX_DEVICES && !device_get(MAX_DEVICES));
+	struct device_snapshot seen = {0};
+	struct driver_snapshot registered = {0};
+	assert(!device_for_each(&seen, collect_device));
+	assert(!driver_for_each(&registered, collect_driver));
+	assert(device_count() == MAX_DEVICES && seen.count == MAX_DEVICES);
+	assert(registered.count == MAX_DEVICE_DRIVERS);
 	assert(driver_count() == MAX_DEVICE_DRIVERS);
 	assert(driver_register(&stream) == DEVICE_ERR_NO_SPACE);
 	assert(driver_register(&drivers[0]) == 0);
@@ -697,9 +754,9 @@ static void check_capacity(void)
 	assert(blk_device_count() == MAX_BLOCK_DEVICES);
 	assert(char_publish(&chars[0]) == 0 && blk_publish(&disks[0]) == 0);
 	for (uint32_t i = 0; i < MAX_DEVICES; i++) {
-		assert(device_get(i) == device_find(names[i]));
-		assert(driver_get(i) == &drivers[i]);
-		assert(device_get_by_driver(&drivers[i], 0) == device_get(i));
+		assert(seen.items[i] == device_find(names[i]));
+		assert(registered.items[i] == &drivers[i]);
+		assert(bound_to(&drivers[i]).items[0] == seen.items[i]);
 		if (i < MAX_CHAR_DEVICES) {
 			assert(chars[i].device_id == device_id_make(i + 1, 0));
 			assert(char_device_lookup(chars[i].device_id) ==
@@ -756,6 +813,7 @@ static void check_namespaces(void)
 	assert(device_class_register(&duplicate) == DEVICE_ERR_EXISTS);
 	assert(!device_count_by_class(&duplicate));
 	assert(blk_publish(&second) < 0 && !second.device_id);
+	assert(!second.owner->dev_class);
 	assert(!blk_device_lookup(device_id_make(2, 0)));
 	second.owner->name = "disk1";
 	assert(blk_publish(&second) == 0);
@@ -763,8 +821,8 @@ static void check_namespaces(void)
 	assert(control.device_id == device_id_make(1, 0));
 	assert(second.device_id == device_id_make(2, 0));
 	assert(device_count_by_driver(&stream) == 2);
-	assert(device_get_by_driver(&stream, 0) == control.owner);
-	assert(device_get_by_driver(&stream, 1) == second.owner);
+	assert(bound_to(&stream).items[0] == control.owner);
+	assert(bound_to(&stream).items[1] == second.owner);
 	assert(control.owner->dev_class == &char_class &&
 	       second.owner->dev_class == &block_class);
 	assert(char_device_lookup(first.device_id) == &control);
@@ -811,7 +869,8 @@ static void check_interfaces(void)
 	assert(!driver_register(&storage));
 	assert(char_device_region_reserve(&storage, 0, 0, 2));
 	assert(blk_device_region_reserve(&storage, 0, 0, 1));
-	assert(!device_register(&owner, &cls) && device_registered(&owner));
+	owner.dev_class = &cls;
+	assert(!device_register(&owner) && device_registered(&owner));
 	assert(!char_device_count() && !blk_device_count());
 	assert(!char_device_find(owner.name) && !blk_device_find(owner.name));
 	copied_owner = owner;
@@ -910,7 +969,7 @@ static void check_buses(void)
 	uint8_t out;
 
 	assert(bus_register(NULL) == DEVICE_ERR_INVALID);
-	assert(bus_register_device(NULL) == DEVICE_ERR_INVALID);
+	assert(device_register(NULL) == DEVICE_ERR_INVALID);
 	assert(!bus_find("missing") && !device_class_find("missing"));
 	/* Registration requires an existing bus and must leave the inputs reusable. */
 	assert(platform_register_driver(&host_driver) == DEVICE_ERR_INVALID);
@@ -929,15 +988,17 @@ static void check_buses(void)
 	assert(bus_register(&duplicate) == DEVICE_ERR_EXISTS);
 	assert(driver_register(&invalid) == DEVICE_ERR_INVALID);
 	assert(usb_register_device(&usb) == DEVICE_ERR_INVALID);
-	assert(!device_count() && !device_get_child(&host.dev, 0));
+	struct device_snapshot seen = {0};
+	assert(!device_count());
+	assert(device_for_each_child(&host.dev, &seen, collect_device) == DEVICE_ERR_INVALID);
 	assert(!platform_register_device(&host));
 	assert(!platform_register_device(&host) && platform_probes == 1);
 	assert(host.dev.driver == &host_driver.driver && !host.dev.dev_class);
 	assert(!platform_register_device(&other));
 	assert(!usb_register_device(&usb) && !usb_register_device(&wrong));
 	assert(usb.dev.state == DEVICE_REGISTERED && !usb.dev.driver);
-	assert(device_get_child(&host.dev, 0) == &usb.dev);
-	assert(device_get_child(&host.dev, 1) == &wrong.dev);
+	assert(children_of(&host.dev).items[0] == &usb.dev);
+	assert(children_of(&host.dev).items[1] == &wrong.dev);
 	assert(!driver_register(&stream));
 	assert(char_device_region_reserve(&stream, 0, 0, 1));
 	assert(!usb_register_driver(&input_driver));
@@ -949,13 +1010,101 @@ static void check_buses(void)
 	assert(!device_count_by_class(NULL) && device_count() == 5);
 	assert(device_count_by_driver(&input_driver.driver) == 1);
 	assert(!usb.dev.dev_class && !char_device_find(usb.dev.name));
-	assert(device_get_child(&usb.dev, 0) == input.owner);
+	assert(children_of(&usb.dev).items[0] == input.owner);
 	assert(input.owner->dev_class == device_class_find("char"));
 	assert(input.device_id == device_id_make(1, 0));
 	assert(char_device_count() == 1 && !blk_device_count());
 	assert(!char_device_find("usb1-1") && !blk_device_find("host.1"));
 	assert(char_read_id(input.device_id, &out, 1) == 1 && out == byte);
 	puts("Buses: driver-first, device-first, matching, hierarchy and typed I/O passed");
+}
+
+static int append_during_walk(struct device *dev, void *data)
+{
+	struct device_snapshot *seen = data;
+	static struct device late = {.name = "late", .driver = &stream};
+
+	if (!seen->count)
+		assert(!device_register(&late));
+	return collect_device(dev, seen);
+}
+
+static int stop_walk(struct device *dev, void *data)
+{
+	assert(!collect_device(dev, data));
+	return -18;
+}
+
+static void check_walk(void)
+{
+	static const struct device_class cls = {.name = "controller"};
+	static const struct device_class duplicate = {.name = "controller"};
+	static struct platform_device first = {
+		.dev = {.name = "first", .dev_class = &cls}, .compatible = "host",
+	};
+	static struct device second = {.name = "second", .driver = &stream};
+	static struct device bad = {.name = "bad", .driver = &stream, .dev_class = &duplicate};
+	static const struct platform_driver driver = {
+		.driver = {.name = "host", .bus = &platform_bus_type},
+		.probe = host_probe,
+	};
+	struct device_snapshot seen = {0};
+
+	assert(!platform_bus_init() && !driver_register(&stream));
+	assert(!platform_register_device(&first));
+	assert(first.dev.state == DEVICE_REGISTERED && !first.dev.driver);
+	assert(!device_register(&second) && !second.dev_class);
+	assert(device_register(&bad) == DEVICE_ERR_EXISTS);
+	assert(!bad.node.next && !bad.driver_node.next && bad.state == DEVICE_NEW);
+	assert(!platform_register_driver(&driver) && platform_probes == 1);
+	assert(first.dev.driver == &driver.driver && first.dev.dev_class == &cls);
+	assert(!device_register(&first.dev) && device_count_by_class(&cls) == 1);
+	assert(!class_for_each_device(&cls, &seen, collect_device));
+	assert(seen.count == 1 && seen.items[0] == &first.dev);
+	seen.count = 0;
+	assert(!device_for_each(&seen, append_during_walk));
+	assert(seen.count == 2 && device_count() == 3 && device_find("late"));
+	assert(seen.items[0] == &first.dev && seen.items[1] == &second);
+	seen.count = 0;
+	assert(device_for_each(&seen, stop_walk) == -18 && seen.count == 1);
+	puts("Walk: optional class, rollback, snapshot and early termination passed");
+}
+
+static int child_attempts;
+static struct platform_device child = {
+	.dev = {.name = "nested.child"}, .compatible = "nested",
+};
+
+static int nested_probe(struct platform_device *device)
+{
+	if (device == &child) {
+		child_attempts++;
+		return -19;
+	}
+	child.dev.parent = &device->dev;
+	return platform_register_device(&child);
+}
+
+/* A failed child remains eligible for matching. The outer driver walk
+ * must not retry it after the child's own registration probed it once. */
+static void check_nested_probe(void)
+{
+	static struct platform_device parent = {
+		.dev = {.name = "nested.parent"}, .compatible = "nested",
+	};
+	static const struct platform_driver driver = {
+		.driver = {.name = "nested", .bus = &platform_bus_type},
+		.probe = nested_probe,
+	};
+
+	assert(!platform_bus_init());
+	assert(!platform_register_device(&parent));
+	assert(!platform_register_driver(&driver));
+	assert(parent.dev.state == DEVICE_ACTIVE && child_attempts == 1);
+	assert(child.dev.state == DEVICE_REGISTERED && child.dev.probe_error == -19);
+	assert(children_of(&parent.dev).items[0] == &child.dev);
+	assert(device_count() == 2 && device_count_by_driver(&driver.driver) == 1);
+	puts("Nested probe: child registered and attempted exactly once");
 }
 
 static void check_bus_capacity(void)
@@ -997,7 +1146,11 @@ int main(int argc, char **argv)
 	assert(!blk_device_region_reserve(&storage, 0, 0, 1));
 	assert(!char_registry_init());
 	assert(!blk_registry_init());
-	if (!strcmp(argv[1], "explicit"))
+	if (!strcmp(argv[1], "walk"))
+		check_walk();
+	else if (!strcmp(argv[1], "nested"))
+		check_nested_probe();
+	else if (!strcmp(argv[1], "explicit"))
 		check_explicit_registration();
 	else if (!strcmp(argv[1], "drivers"))
 		check_drivers();

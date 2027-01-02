@@ -1,5 +1,5 @@
 /* Drive the mounted DevFS through VFS handles. No disk I/O is allowed. */
-#include <device.h>
+#include "../../drivers/core/tests/collect.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -245,7 +245,9 @@ static void check_device_ids(int disks_first)
 	vfs_stat_t info;
 
 	CHECK(first && first->device_id);
-	CHECK(device_get(0) == (disks_first ? disk.owner : first->owner));
+	struct device_snapshot seen = {0};
+	CHECK(!device_for_each(&seen, collect_device));
+	CHECK(seen.items[0] == (disks_first ? disk.owner : first->owner));
 	CHECK(first->device_id == device_id_make(1, 0));
 	CHECK(disk.device_id == first->device_id);
 	CHECK(partition.device_id == char_device_find("zero")->device_id);
@@ -289,9 +291,11 @@ static void check_device_ids(int disks_first)
 	      device_id_major(disk.device_id));
 	CHECK(device_id_minor(second_disk.device_id) == 2);
 
-	CHECK(device_count() == 7 && !device_get(7));
-	for (uint32_t i = 0; i < device_count(); i++) {
-		struct device *dev = device_get(i);
+	seen.count = 0;
+	CHECK(!device_for_each(&seen, collect_device));
+	CHECK(device_count() == 7 && seen.count == 7);
+	for (uint32_t i = 0; i < seen.count; i++) {
+		struct device *dev = seen.items[i];
 
 		CHECK(device_find(dev->name) == dev);
 		if (dev->dev_class == &char_class) {
@@ -403,7 +407,8 @@ static void check_shared_owner(void)
 	uint32_t chars = char_device_count();
 	uint8_t value = 42;
 
-	CHECK(!device_register(&owner, &cls));
+	owner.dev_class = &cls;
+	CHECK(!device_register(&owner));
 	ctl.operations = char_device_find("zero")->operations;
 	log.operations = char_device_find("null")->operations;
 	CHECK(!char_register(&ctl) && !blk_register(&data) &&

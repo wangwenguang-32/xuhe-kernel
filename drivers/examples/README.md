@@ -65,14 +65,14 @@ struct device_driver {
 
 struct device {
     const char *name;               /* 具体实例名，例如 byte0 */
-    const struct device_driver *driver;
     void *private_data;             /* 驱动自己解释的实例状态 */
     struct device *parent;          /* 例如分区的父设备是整盘 */
     const struct bus_type *bus;
     const struct device_class *dev_class;
+    const struct device_driver *driver;
     enum device_state state;
     int probe_error;
-    uint32_t registry_index;        /* 核心用于校验注册对象 */
+    struct list_head node;         /* 全局设备链表节点 */
     /* 驱动、类别和父子关系的链表节点由核心维护 */
 };
 ```
@@ -187,7 +187,7 @@ static int ram_write(block_device_t *disk, uint64_t lba, uint32_t count,
 DevFS 的目录枚举顺序相同。设备号按驱动分配，枚举下标按该类接口的注册顺序排列。
 注册多个驱动时，两者通常不同。
 
-如果需要查看某个驱动绑定的全部设备，使用 `device_count_by_driver()` 和 `device_get_by_driver()`。
+如果需要查看某个驱动绑定的全部设备，使用 `device_count_by_driver()` 和 `driver_for_each_device(driver, data, visit)`。
 它们统计设备模型中的对象，同一对象提供多个接口时只计算一次。
 
 ## 6. 接入内核

@@ -41,7 +41,7 @@ int usb_register_device(struct usb_device *device)
 		return DEVICE_ERR_INVALID;
 	previous = device->dev.bus;
 	device->dev.bus = &usb_bus_type;
-	error = bus_register_device(&device->dev);
+	error = device_register(&device->dev);
 	if (error)
 		device->dev.bus = previous;
 	return error;

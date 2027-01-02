@@ -23,7 +23,7 @@ def main():
             "drivers/block/blk_device.c", "drivers/block/partition/partition.c",
             "fs/vfs/tests/host/blk_cache.c", "-o", exe,
         ], cwd=ROOT, check=True)
-        for case in ("explicit", "drivers", "registry", "regions", "region_capacity",
+        for case in ("walk", "nested", "explicit", "drivers", "registry", "regions", "region_capacity",
                      "char_io", "partitions", "partition_capacity", "partition_region",
                      "capacity", "namespaces", "interfaces", "buses", "bus_capacity"):
             subprocess.run([exe, case], timeout=5, check=True)

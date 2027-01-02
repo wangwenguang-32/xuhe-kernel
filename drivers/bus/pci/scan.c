@@ -51,7 +51,7 @@ static int discover_function(pci_address *address)
 	device->header_type = pci_read8(address, 0x0e);
 	/* Make this function visible through pci_get_device() during its probe. */
 	pci_total++;
-	if (bus_register_device(&device->dev)) {
+	if (device_register(&device->dev)) {
 		pci_total--;
 		return -1;
 	}

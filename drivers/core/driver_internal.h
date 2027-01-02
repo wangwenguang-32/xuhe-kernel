@@ -3,15 +3,15 @@
 
 #include <device.h>
 
-/* Descriptors stay read-only. The core owns both lists and all counters. */
+/* 驱动描述由驱动提供，核心维护已绑定设备的数量和链表。 */
 struct driver_entry {
 	const struct device_driver *driver;
 	uint32_t device_count;
-	struct list_head devices;
-	struct list_head node;
+	struct list_head devices; /* 以 device.driver_node 串联已绑定设备。 */
+	struct list_head node;    /* 挂入全局 driver_list。 */
 };
 
-/* Call only with a registered driver and local IRQs disabled. */
+/* 调用前必须已注册驱动并关闭本地中断。 */
 void driver_bind_locked(struct device *dev, const struct device_driver *driver);
 
 #endif

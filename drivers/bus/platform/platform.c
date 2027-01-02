@@ -39,7 +39,7 @@ int platform_register_device(struct platform_device *device)
 		return DEVICE_ERR_INVALID;
 	previous = device->dev.bus;
 	device->dev.bus = &platform_bus_type;
-	error = bus_register_device(&device->dev);
+	error = device_register(&device->dev);
 	if (error)
 		device->dev.bus = previous;
 	return error;

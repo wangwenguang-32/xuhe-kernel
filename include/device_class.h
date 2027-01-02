@@ -18,9 +18,13 @@ struct device_class {
 };
 
 int device_class_register(const struct device_class *cls);
+
 const struct device_class *device_class_find(const char *name);
-struct device *device_get_by_class(const struct device_class *cls, uint32_t index);
 uint32_t device_count_by_class(const struct device_class *cls);
+
+/* Visit members in publication order, as in device_for_each(). */
+int class_for_each_device(const struct device_class *cls, void *data,
+			  int (*visit)(struct device *, void *));
 
 #ifdef __cplusplus
 }

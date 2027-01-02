@@ -28,7 +28,7 @@ static int register_interface(char_device_t *dev, int publish_owner)
 	    dev->region_node.prev || dev->ref_count || !owner->driver)
 		goto out;
 	if (publish_owner) {
-		if (owner->state != DEVICE_NEW)
+		if (owner->state != DEVICE_NEW || owner->bus)
 			goto out;
 	} else if (!device_registered(owner) || owner->state != DEVICE_ACTIVE) {
 		goto out;
@@ -41,9 +41,15 @@ static int register_interface(char_device_t *dev, int publish_owner)
 		goto out;
 
 	if (publish_owner) {
-		error = device_register(owner, &char_class);
-		if (error)
+		const struct device_class *original = owner->dev_class;
+
+		if (!original)
+			owner->dev_class = &char_class;
+		error = device_register(owner);
+		if (error) {
+			owner->dev_class = original;
 			goto out;
+		}
 	}
 	char_registry_commit_locked(dev, name, &plan);
 out:

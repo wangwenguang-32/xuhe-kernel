@@ -4,7 +4,7 @@
 #include <string.h>
 #include <vfs.h>
 #include <memdev.h>
-#include <device.h>
+#include "../../../core/tests/collect.h"
 
 block_device_t *blk_device_find(const char *name)
 {
@@ -109,13 +109,19 @@ static void check_wiring(void)
 	EXPECT(driver_find("mem") == mem->driver, 1);
 	EXPECT(mem->driver->description &&
 	       !strcmp(mem->driver->description, "Memory pseudo devices"), 1);
+	struct device_snapshot seen = {0}, bound = {0};
+
 	EXPECT(device_count_by_driver(mem->driver), 3);
+	EXPECT(device_for_each(&seen, collect_device), 0);
+	EXPECT(driver_for_each_device(mem->driver, &bound, collect_device), 0);
+	EXPECT(seen.count, 3);
+	EXPECT(bound.count, 3);
 	for (uint32_t i = 0; i < 3; i++) {
-		struct device *dev = device_get(i);
+		struct device *dev = seen.items[i];
 		char_device_t *character = char_device_get(i);
 
 		EXPECT(dev && dev->driver == mem->driver, 1);
-		EXPECT(device_get_by_driver(mem->driver, i) == dev, 1);
+		EXPECT(bound.items[i] == dev, 1);
 		EXPECT(character && character->owner == dev, 1);
 		EXPECT(device_id_major(character->device_id), 1);
 		EXPECT(device_id_minor(character->device_id), i);

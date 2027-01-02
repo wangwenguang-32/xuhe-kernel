@@ -15,7 +15,7 @@ drivers_init
     driver_register(&ahci_disk_driver)
     pci_register_driver(&ahci_pci_driver) -> driver_register
   character_devices_init
-  pci_scan_devices -> discover_function -> bus_register_device
+  pci_scan_devices -> discover_function -> device_register
     bus_probe_device -> pci_match -> pci_probe -> ahci_probe
       blk_publish(sda)
 rootfs_init -> partition_scan_mbr -> blk_publish(sda1)

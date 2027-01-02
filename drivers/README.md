@@ -69,7 +69,7 @@ drivers/
 
 | 设备类型 | 发布前的条件 | 发布时的处理 |
 | --- | --- | --- |
-| 总线设备 | 先注册总线，`dev->driver` 留空 | `bus_register_device()` 发布硬件。设备和驱动谁先到都可以，由总线匹配并探测 |
+| 总线设备 | 先注册总线，`dev->driver` 留空 | `device_register()` 发布硬件。设备和驱动谁先到都可以，由总线匹配并探测 |
 | 无总线设备 | 发布前必须用 `driver_register()` 登记 `dev->driver` 指向的描述对象 | `device_register()` 检查驱动并直接绑定，缺少注册时返回 `DEVICE_ERR_INVALID` |
 
 内置驱动先预留号段，再登记驱动。登记失败时归还刚预留的号段。TTY 为六个终端和 `tty0` 预留七个字符设备号。
@@ -93,7 +93,7 @@ zero               class=char    driver=mem              /dev/zero
 ```
 
 1. [PCI 扫描](bus/pci/scan.c) 读取配置空间，把每个功能的 `pci_device.dev`
-   交给 `bus_register_device()`。此时 `state` 为 `DEVICE_REGISTERED`，`driver` 可以为空。
+   交给 `device_register()`。此时 `state` 为 `DEVICE_REGISTERED`，`driver` 可以为空。
 2. [总线核心](core/bus.c) 只在同一条总线上匹配。设备先到时，新驱动会检查已有设备。
    驱动先到时，新设备会按驱动注册顺序尝试匹配。回调沿用调用者的中断状态。
 3. 匹配成功后进入 `DEVICE_PROBING`。[AHCI](storage/ahci/ahci.c) 把控制器设为
@@ -101,7 +101,7 @@ zero               class=char    driver=mem              /dev/zero
    加入驱动的设备链表并标记为 `DEVICE_ACTIVE`。失败会记录 `probe_error`，回到
    `DEVICE_REGISTERED`，允许其他驱动接手。设备模型中的父子对象在本次启动期间常驻，驱动应在发布子设备前完成可能失败的准备工作。
 4. [分区扫描](block/partition/partition.c) 注册 `sda1`。块层用 `part->parent` 和
-   `start_lba` 换算扇区，设备核心用 `part->owner->parent` 和 `device_get_child()` 遍历拓扑。
+   `start_lba` 换算扇区，设备核心用 `part->owner->parent` 和 `device_for_each_child()` 遍历拓扑。
    整盘的 `disk->parent` 为空，`disk->owner->parent` 可以指向控制器。
 
 ### 接入新驱动
@@ -172,24 +172,32 @@ PS/2 控制器若需要键盘和鼠标共享，可提取到 `input/serio/`。
 ### 设备对象和类别
 
 `struct device` 记录名称、父子关系、驱动和类别。用 `device_find(name)` 按全局唯一名称查找，
-用 `device_get_child(parent, index)` 遍历子设备。全局枚举还包含未绑定的硬件，访问
+用 `device_for_each_child(parent, data, visit)` 遍历子设备。全局枚举还包含未绑定的硬件，访问
 `dev->driver` 前先检查指针。`driver_registered(driver)` 按描述对象地址检查注册状态。
 `driver_find(name)` 返回首个同名驱动，不能用来验证另一个同名描述对象是否已经注册。
 
 `device_class_register()` 登记一个长期有效的类别描述。类别也可在发布首个实例时自动登记。
-`device_register(dev, cls)` 发布非总线对象，`device_get_by_class()` 枚举同类设备。
+设备创建者可在注册前设置 `dev->dev_class`，总线设备也能声明类别。所有设备统一调用 `device_register(dev)`。
+有总线的设备由总线匹配驱动，无总线设备必须预先指定已登记的驱动。类别独立于绑定状态，等待匹配的设备也可以按类别枚举。
+设备发布后，调用者应保持名称、父设备、总线和类别不变。
 设备对象和访问接口由驱动分别持有。接口的 `owner` 指向设备，`private_data` 传递该接口自己的状态。
 一个设备同时提供多个功能时，每个接口可以有自己的名称、操作表和设备号。
 例如同一个存储控制器可以提供字符节点 `control`、`log` 和块节点 `data`。
 在[多接口测试](../fs/devfs/test_readdir.c)中，三个节点只对应一个设备模型对象。
 
-| 已知信息 | 获取数量 | 按下标查找 |
+| 已知信息 | 获取数量 | 遍历或按下标查找 |
 | --- | --- | --- |
-| 所有设备 | `device_count()` | `device_get(index)` |
-| 驱动 | `device_count_by_driver(driver)` | `device_get_by_driver(driver, index)` |
-| 类别 | `device_count_by_class(cls)` | `device_get_by_class(cls, index)` |
+| 所有设备 | `device_count()` | `device_for_each(data, visit)` |
+| 所有驱动 | `driver_count()` | `driver_for_each(data, visit)` |
+| 驱动关联的设备 | `device_count_by_driver(driver)` | `driver_for_each_device(driver, data, visit)` |
+| 类别 | `device_count_by_class(cls)` | `class_for_each_device(cls, data, visit)` |
 | 字符接口 | `char_device_count()` | `char_device_get(index)` |
 | 块接口 | `blk_device_count()` | `blk_device_get(index)` |
+
+设备核心使用只追加的链表。总线、类别和驱动的登记项从各自的 Slab 缓存申请，设备节点内嵌在 `struct device` 中。
+原有数量上限仍然生效。遍历开始时记录首尾节点，恢复调用者的中断状态后调用 `visit(object, data)`。
+回调返回 0 继续，返回其他值立即停止并将该值传给调用者。回调中新注册的对象留到下次遍历。
+例如 `probe()` 发布的子设备会在注册时独立匹配驱动，当前遍历不会重复探测它。
 
 ### 独立的设备号空间
 

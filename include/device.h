@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-/* Separate capacity for class devices and bus hardware. */
+/* Separate capacity for directly bound devices and bus hardware. */
 #define MAX_DEVICES 48U
 
 #define DEVICE_ERR_INVALID -1
@@ -31,34 +31,41 @@ enum device_state {
  * A parent must already be published, possibly still in its probe. */
 struct device {
 	const char *name;
-	const struct device_driver *driver;
 	void *private_data;
+
 	struct device *parent;
 	const struct bus_type *bus;
-	/* Core-owned fields. */
 	const struct device_class *dev_class;
+	const struct device_driver *driver;
+
 	enum device_state state;
 	int probe_error;
-	uint32_t registry_index;
-	struct list_head driver_node;
-	struct list_head class_node;
-	struct list_head children;
-	struct list_head sibling;
+
+	struct list_head node;        /* Global publication order. */
+	struct list_head driver_node; /* Binding order within this driver. */
+	struct list_head class_node;  /* Membership in the optional class. */
+	struct list_head children;    /* Head of the direct child list. */
+	struct list_head sibling;     /* Link into parent->children. */
 };
 
-/* Publish a non-bus device with a previously registered driver.
- * The class is registered on demand. It does not create a /dev node. */
-int device_register(struct device *dev, const struct device_class *cls);
+/* Set name, optional parent and optional dev_class before registration.
+ * Bus devices start unbound. Other devices require a registered direct driver.
+ * Registration is permanent. A successful publication may still await probe. */
+int device_register(struct device *dev);
+
+/* Membership checks use object identity. Names are unique across all buses. */
 int device_registered(const struct device *dev);
+struct device *device_find(const char *name);
+uint32_t device_count(void);
+
 /* Room for new non-bus objects during serialized boot discovery. */
 uint32_t device_class_slots_free(void);
 
-/* Borrowed pointers remain valid for the entire boot. Names are global.
- * The enumeration index follows registration order. */
-struct device *device_find(const char *name);
-struct device *device_get(uint32_t index);
-uint32_t device_count(void);
-struct device *device_get_child(const struct device *parent, uint32_t index);
+/* Visit in publication order up to the original tail, with caller IRQ state.
+ * Return the first nonzero callback result, or zero after a complete walk. */
+int device_for_each(void *data, int (*visit)(struct device *, void *));
+int device_for_each_child(const struct device *parent, void *data,
+			  int (*visit)(struct device *, void *));
 
 #ifdef __cplusplus
 }
